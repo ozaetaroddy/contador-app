@@ -3,6 +3,9 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
 import InvoiceList from './pages/InvoiceList';
+import Footer from './components/Footer';
+
+
 
 function PrivateRoute({ children }) {
   const { user, loading } = useAuth();
@@ -23,3 +26,5 @@ export default function App() {
     </AuthProvider>
   );
 }
+// Dentro del return, después de las Routes:
+<Footer />
