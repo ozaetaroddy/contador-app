@@ -6,79 +6,73 @@ const rateLimit = require('express-rate-limit');
 const morgan = require('morgan');
 const connectDB = require('./config/db');
 
+const User = require('./models/User'); // 🔴 FIX #1: Faltaba esta importación
+
 const authRoutes = require('./routes/auth.routes');
 const invoiceRoutes = require('./routes/invoice.routes');
 const contactRoutes = require('./routes/contact.routes');
 const dashboardRoutes = require('./routes/dashboard.routes');
-const facturaRoutes = require('./routes/factura.routes');
-const certificateRoutes = require('./routes/certificate.routes');
-const rideRoutes = require('./routes/ride.routes');
 
 const app = express();
 
-// Conexión a MongoDB Atlas
-connectDB();
+// 🔴 FIX #2: Render (y cualquier proxy) envía X-Forwarded-For
+app.set('trust proxy', 1);
 
-// Seguridad y utilidades
+// Seguridad
 app.use(helmet());
 app.use(morgan('dev'));
 
-// CORS: Permitir solo el dominio del frontend en producción
 const allowedOrigins = [
-  'http://localhost:5173', // Vite dev
-  process.env.FRONTEND_URL // Dominio de Vercel (se configura en Render)
+  'http://localhost:5173',
+  process.env.FRONTEND_URL,
 ].filter(Boolean);
 
 app.use(cors({
   origin: function (origin, callback) {
-    if (!origin) return callback(null, true); // Permitir Postman/curl en desarrollo
+    if (!origin) return callback(null, true);
     if (allowedOrigins.indexOf(origin) === -1) {
-      const msg = 'El CORS policy no permite acceso desde este origen.';
-      return callback(new Error(msg), false);
+      return callback(new Error('CORS no permite este origen'), false);
     }
     return callback(null, true);
   },
-  credentials: true
+  credentials: true,
 }));
 
-// Rate limiting global
+// Rate limiting
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutos
-  max: 200, // límite por IP
-  message: 'Demasiadas peticiones, intenta más tarde.'
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  message: 'Demasiadas peticiones, intenta más tarde.',
+  standardHeaders: true,
+  legacyHeaders: false,
 });
 app.use('/api', limiter);
 
-app.use(express.json({ limit: '10kb' })); // Limitar tamaño del body
+app.use(express.json({ limit: '10kb' }));
 
 // Rutas
 app.use('/api/auth', authRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/contacts', contactRoutes);
 app.use('/api/dashboard', dashboardRoutes);
-app.use('/api/facturas', facturaRoutes);
-app.use('/api/certificates', certificateRoutes);
-app.use('/api/rides', rideRoutes);
 
-// Manejo centralizado de errores
+// Manejo de errores
 app.use((err, req, res, next) => {
   console.error(err.stack);
   res.status(err.status || 500).json({
-    message: err.message || 'Error interno del servidor'
+    message: err.message || 'Error interno del servidor',
   });
 });
 
-// Health check para Render
+// Health check
 app.get('/health', (req, res) => res.status(200).send('OK'));
 
-// ... resto de tu server.js arriba ...
-
-// Función de auto-seed del admin inicial
+// ─── Auto-seed del admin ──────────────────────────
 const seedInitialAdmin = async () => {
   try {
     const adminExists = await User.findOne({ role: 'admin' });
     if (adminExists) {
-      console.log('✅ Admin ya existe en la base de datos');
+      console.log('✅ Admin ya existe en la base de datos:', adminExists.email);
       return;
     }
 
@@ -86,7 +80,7 @@ const seedInitialAdmin = async () => {
     const password = process.env.ADMIN_PASSWORD;
 
     if (!email || !password) {
-      console.warn('⚠️ No existe admin. Configura ADMIN_EMAIL y ADMIN_PASSWORD en el entorno.');
+      console.warn('⚠️ No existe admin. Configura ADMIN_EMAIL y ADMIN_PASSWORD en Render.');
       return;
     }
 
@@ -100,6 +94,7 @@ const seedInitialAdmin = async () => {
       dirMatriz: process.env.ADMIN_DIR_MATRIZ || undefined,
       establecimiento: '001',
       puntoEmision: '001',
+      obligadoContabilidad: true,
     });
     console.log(`✅ Admin inicial creado: ${email}`);
   } catch (error) {
@@ -107,10 +102,15 @@ const seedInitialAdmin = async () => {
   }
 };
 
-// Arranque
+// ─── Arranque ─────────────────────────────────────
 const PORT = process.env.PORT || 5000;
 
-connectDB().then(async () => {
-  await seedInitialAdmin();
-  app.listen(PORT, () => console.log(`Servidor en puerto ${PORT}`));
-});
+connectDB()
+  .then(async () => {
+    await seedInitialAdmin();
+    app.listen(PORT, () => console.log(`Servidor en puerto ${PORT}`));
+  })
+  .catch((err) => {
+    console.error('❌ Error fatal al iniciar:', err.message);
+    process.exit(1);
+  });
