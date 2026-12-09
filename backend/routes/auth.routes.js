@@ -115,4 +115,39 @@ router.delete('/users/:id', protect, requireAdmin, async (req, res, next) => {
   }
 });
 
+// ─── PUT /api/auth/me — actualizar datos del usuario/emisor ───
+const updateMeSchema = Joi.object({
+  name: Joi.string().min(2).max(100).optional(),
+  ruc: Joi.string().length(13).optional(),
+  razonSocial: Joi.string().max(300).optional(),
+  nombreComercial: Joi.string().max(300).allow('').optional(),
+  dirMatriz: Joi.string().max(300).optional(),
+  establecimiento: Joi.string().length(3).optional(),
+  puntoEmision: Joi.string().length(3).optional(),
+  direccionEstablecimiento: Joi.string().max(300).allow('').optional(),
+  obligadoContabilidad: Joi.boolean().optional(),
+});
+
+router.put('/me', protect, async (req, res, next) => {
+  try {
+    const { error } = updateMeSchema.validate(req.body);
+    if (error) return res.status(400).json({ message: error.details[0].message });
+
+    // Si se cambia el RUC, verificar que no esté en otro usuario
+    if (req.body.ruc && req.body.ruc !== req.user.ruc) {
+      const existing = await User.findOne({ ruc: req.body.ruc, _id: { $ne: req.user._id } });
+      if (existing) return res.status(400).json({ message: 'Ese RUC ya está registrado en otro usuario' });
+    }
+
+    const updated = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: req.body },
+      { new: true, runValidators: true }
+    ).select('-password');
+
+    res.json(updated);
+  } catch (error) {
+    next(error);
+  }
+});
 module.exports = router;
