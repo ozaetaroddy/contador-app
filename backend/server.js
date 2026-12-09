@@ -12,6 +12,11 @@ const authRoutes = require('./routes/auth.routes');
 const invoiceRoutes = require('./routes/invoice.routes');
 const contactRoutes = require('./routes/contact.routes');
 const dashboardRoutes = require('./routes/dashboard.routes');
+const companyRoutes = require('./routes/company.routes');
+const retentionRoutes = require('./routes/retention.routes');
+const accountRoutes = require('./routes/account.routes');
+const journalRoutes = require('./routes/journal.routes');
+const reportRoutes = require('./routes/report.routes');
 
 const app = express();
 
@@ -55,6 +60,11 @@ app.use('/api/auth', authRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/contacts', contactRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/companies', companyRoutes);
+app.use('/api/retentions', retentionRoutes);
+app.use('/api/accounts', accountRoutes);
+app.use('/api/journal', journalRoutes);
+app.use('/api/reports', reportRoutes);
 
 // Manejo de errores
 app.use((err, req, res, next) => {
