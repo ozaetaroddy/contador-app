@@ -31,7 +31,9 @@ const retentionSchema = Joi.object({
   })).default([]),
 });
 
-router.post('/', async (req, res, next) => {
+const { requireCompany } = require('../middleware/company.middleware');
+const { requireRole } = require('../middleware/role.middleware');
+router.post('/', protect, requireCompany, requireRole('owner', 'admin', 'accountant'), async (req, res) => {
   try {
     const { error } = retentionSchema.validate(req.body);
     if (error) return res.status(400).json({ message: error.details[0].message });

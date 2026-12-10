@@ -198,4 +198,98 @@ router.get('/financial-statements', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+const { generateAtsXml } = require('../services/ats.service');
+const Company = require('../models/Company');
+
+router.get('/ats/xml', async (req, res, next) => {
+  try {
+    const { year, month } = req.query;
+    if (!year || !month) return res.status(400).json({ message: 'Requeridos year y month' });
+
+    // Reutilizamos la lógica de /ats
+    const from = new Date(year, month - 1, 1);
+    const to = new Date(year, month, 0, 23, 59, 59);
+
+    const [sales, purchases, retentions] = await Promise.all([
+      Invoice.find({ company: req.company._id, type: 'sale', date: { $gte: from, $lte: to } }).populate('contact'),
+      Invoice.find({ company: req.company._id, type: 'purchase', date: { $gte: from, $lte: to } }).populate('contact'),
+      Retention.find({ company: req.company._id, date: { $gte: from, $lte: to } }).populate('contact'),
+    ]);
+
+    const data = {
+      ventas: {
+        total: sales.reduce((s, i) => s + (i.total || 0), 0),
+      },
+      compras: {
+        total: purchases.reduce((s, i) => s + (i.total || 0), 0),
+      },
+      detalle: {
+        ventas: sales.map(i => ({
+          fecha: i.date, comprobante: i.number, identificacion: i.contact?.taxId,
+          razonSocial: i.contact?.name, base: i.subtotal, iva: i.taxTotal, total: i.total,
+          autorizacion: i.numeroAutorizacion,
+        })),
+        compras: purchases.map(i => ({
+          fecha: i.date, comprobante: i.number, identificacion: i.contact?.taxId,
+          razonSocial: i.contact?.name, base: i.subtotal, iva: i.taxTotal, total: i.total,
+          autorizacion: i.numeroAutorizacion,
+        })),
+      },
+    };
+
+    const company = await Company.findById(req.company._id);
+    const xml = generateAtsXml(company, data, year, month);
+
+    res.setHeader('Content-Type', 'application/xml');
+    res.setHeader('Content-Disposition', `attachment; filename="ATS-${company.ruc}-${year}-${String(month).padStart(2, '0')}.xml"`);
+    res.send(xml);
+  } catch (error) { next(error); }
+});
+const { generateReportPdf } = require('../services/report.service');
+
+router.get('/:type/pdf', async (req, res, next) => {
+  try {
+    const { type } = req.params;
+    const { year, month, from, to } = req.query;
+
+    let title = '';
+    let subtitle = '';
+    let sections = [];
+
+    if (type === 'form-104') {
+      // Reutilizar lógica
+      const fromD = new Date(year, month - 1, 1);
+      const toD = new Date(year, month, 0, 23, 59, 59);
+      const sales = await Invoice.find({ company: req.company._id, type: 'sale', date: { $gte: fromD, $lte: toD } });
+      const purchases = await Invoice.find({ company: req.company._id, type: 'purchase', date: { $gte: fromD, $lte: toD } });
+      const ivaGen = sales.reduce((s, i) => s + (i.taxTotal || 0), 0);
+      const ivaCred = purchases.reduce((s, i) => s + (i.taxTotal || 0), 0);
+
+      title = 'Formulario 104 — IVA';
+      subtitle = `Período: ${year}-${String(month).padStart(2, '0')}`;
+      sections = [{
+        title: 'Resumen',
+        lines: [
+          { type: 'row', left: 'Ventas (base)', right: `$${sales.reduce((s, i) => s + (i.subtotal || 0), 0).toFixed(2)}` },
+          { type: 'row', left: 'IVA generado', right: `$${ivaGen.toFixed(2)}` },
+          { type: 'row', left: 'Compras (base)', right: `$${purchases.reduce((s, i) => s + (i.subtotal || 0), 0).toFixed(2)}` },
+          { type: 'row', left: 'IVA crédito', right: `$${ivaCred.toFixed(2)}` },
+          { type: 'separator' },
+          { type: 'row', left: 'Saldo', right: `$${(ivaGen - ivaCred).toFixed(2)}` },
+        ],
+      }];
+    } else if (type === 'ats') {
+      title = 'Anexo Transaccional Simplificado (ATS)';
+      subtitle = `Período: ${year}-${String(month).padStart(2, '0')}`;
+      sections = [{ title: 'Resumen', lines: [{ text: 'Ver XML adjunto para detalle completo.' }] }];
+    } else {
+      return res.status(400).json({ message: 'Tipo de reporte no soportado' });
+    }
+
+    const pdf = await generateReportPdf(title, subtitle, sections);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${type}-${year}-${month}.pdf"`);
+    res.send(pdf);
+  } catch (error) { next(error); }
+});
 module.exports = router;

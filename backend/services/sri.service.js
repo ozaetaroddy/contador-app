@@ -37,4 +37,13 @@ async function emitirFactura(sriClient, facturaData) {
   return await sriClient.emitirFactura(facturaData);
 }
 
-module.exports = { createSriClient, emitirFactura };
+/**
+ * Emite un comprobante de retención al SRI.
+ * @param {Object} sriClient - Instancia de FacturacionElectronicaEC
+ * @param {Object} retentionData - Datos de la retención en formato FacturaData
+ */
+async function emitirRetencion(sriClient, retentionData) {
+  return await sriClient.emitirRetencion(retentionData);
+}
+
+module.exports = { createSriClient, emitirFactura, emitirRetencion };

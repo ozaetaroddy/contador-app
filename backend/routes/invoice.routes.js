@@ -56,7 +56,16 @@ router.post('/', async (req, res, next) => {
       company: req.company._id,
       subtotal, taxTotal, total,
     });
-    res.status(201).json(invoice);
+    // Generar asiento automático si hay plan de cuentas
+try {
+  const { createSaleEntry, createPurchaseEntry } = require('../services/accounting.service');
+  if (invoice.type === 'sale') await createSaleEntry(invoice, req.company._id);
+  else await createPurchaseEntry(invoice, req.company._id);
+} catch (e) {
+  console.warn('No se pudo crear asiento automático:', e.message);
+}
+
+res.status(201).json(invoice);
   } catch (error) { next(error); }
 });
 

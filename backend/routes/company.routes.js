@@ -84,9 +84,9 @@ router.put('/:id', async (req, res, next) => {
     next(error);
   }
 });
-
+const { requireRole } = require('../middleware/role.middleware');
 // Eliminar empresa (solo owner)
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:id', protect, requireRole('owner'), async (req, res) => {
   try {
     const company = await Company.findOne({ _id: req.params.id, owner: req.user._id });
     if (!company) return res.status(404).json({ message: 'Empresa no encontrada o no eres el dueño' });

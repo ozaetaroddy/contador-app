@@ -17,6 +17,7 @@ import Journal from './pages/Journal';
 import Reports from './pages/Reports';
 import Payroll from './pages/Payroll';
 import FinancialStatements from './pages/FinancialStatements';
+import BankReconciliation from './pages/BankReconciliation';
 
 function ProtectedApp() {
   const { user, loading } = useAuth();
@@ -48,6 +49,7 @@ function ProtectedApp() {
         <Route path="/certificado" element={<Certificate />} />
         <Route path="/ajustes" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="/conciliacion" element={<BankReconciliation />} />
       </Routes>
     </Layout>
   );

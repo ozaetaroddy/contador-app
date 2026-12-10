@@ -1,25 +1,31 @@
-const { generateRidePdf } = require('factura-electronica-ec-ride');
-const Invoice = require('../models/Invoice'); // Asumiendo que guardas el xmlFirmado en tu modelo
+const { generateRide } = require('../services/ride.service');
+const Invoice = require('../models/Invoice');
+const Company = require('../models/Company');
 
-exports.generarRide = async (req, res, next) => {
+exports.downloadRide = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const invoice = await Invoice.findOne({ _id: id, user: req.user._id });
+    const invoice = await Invoice.findOne({ _id: req.params.id, company: req.company._id }).populate('contact');
+    if (!invoice) return res.status(404).json({ message: 'Factura no encontrada' });
 
-    if (!invoice || !invoice.xmlFirmado) {
-      return res.status(404).json({ message: 'Factura no encontrada o sin XML autorizado.' });
-    }
+    const company = await Company.findById(req.company._id);
+    if (!company) return res.status(404).json({ message: 'Empresa no encontrada' });
 
-    // Genera el PDF a partir del XML autorizado
-    const { pdf } = await generateRidePdf({
-      authorizedXml: invoice.xmlFirmado,
-      logo: 'assets/logo.png', // Opcional: ruta o Buffer de tu logo
-    });
+    const pdf = await generateRide(invoice, company);
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="RIDE-${invoice.numero || 'factura'}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="RIDE-${invoice.number}.pdf"`);
     res.send(pdf);
-  } catch (error) {
-    next(error);
-  }
+  } catch (error) { next(error); }
+};
+
+exports.downloadXml = async (req, res, next) => {
+  try {
+    const invoice = await Invoice.findOne({ _id: req.params.id, company: req.company._id });
+    if (!invoice || !invoice.xmlFirmado) {
+      return res.status(404).json({ message: 'XML no disponible' });
+    }
+    res.setHeader('Content-Type', 'application/xml');
+    res.setHeader('Content-Disposition', `attachment; filename="${invoice.claveAcceso || invoice.number}.xml"`);
+    res.send(invoice.xmlFirmado);
+  } catch (error) { next(error); }
 };

@@ -5,7 +5,7 @@ import { useCompany } from '../context/CompanyContext';
 import {
   LayoutDashboard, FileText, Users, UploadCloud, ShieldCheck, Settings,
   Building2, LogOut, Menu, X, ChevronDown, Receipt, BookOpen,
-  Calculator, ClipboardList, Briefcase, PieChart, Sparkles, Repeat
+  Calculator, ClipboardList, Briefcase, PieChart, Sparkles, Repeat, Landmark
 } from 'lucide-react';
 
 const NAV = [
@@ -23,6 +23,7 @@ const NAV = [
   { to: '/estados-financieros', label: 'Estados financieros', icon: PieChart },
   { section: 'Configuración' },
   { to: '/certificado', label: 'Certificado', icon: ShieldCheck },
+  { to: '/conciliacion', label: 'Conciliación bancaria', icon: Landmark },
   { to: '/ajustes', label: 'Ajustes', icon: Settings },
 ];
 

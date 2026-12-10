@@ -1,4 +1,5 @@
 require('dotenv').config();
+const { startCronJobs } = require('./services/cron.service');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -17,6 +18,9 @@ const retentionRoutes = require('./routes/retention.routes');
 const accountRoutes = require('./routes/account.routes');
 const journalRoutes = require('./routes/journal.routes');
 const reportRoutes = require('./routes/report.routes');
+const bankRoutes = require('./routes/bank.routes');
+const rideRoutes = require('./routes/ride.routes');
+
 
 const app = express();
 
@@ -65,6 +69,8 @@ app.use('/api/retentions', retentionRoutes);
 app.use('/api/accounts', accountRoutes);
 app.use('/api/journal', journalRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api', rideRoutes);      // /api/invoices/:id/ride y /api/invoices/:id/xml
+app.use('/api/bank', bankRoutes);
 
 // Manejo de errores
 app.use((err, req, res, next) => {
@@ -118,6 +124,7 @@ const PORT = process.env.PORT || 5000;
 connectDB()
   .then(async () => {
     await seedInitialAdmin();
+    startCronJobs();
     app.listen(PORT, () => console.log(`Servidor en puerto ${PORT}`));
   })
   .catch((err) => {
