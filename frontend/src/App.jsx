@@ -21,6 +21,7 @@ import BankReconciliation from './pages/BankReconciliation';
 import Products from './pages/Products';
 import PrintInvoice from './pages/PrintInvoice';
 import ContactProfile from './pages/ContactProfile';
+import CreditNotes from './pages/CreditNotes';
 
 function ProtectedApp() {
   const { user, loading } = useAuth();
@@ -56,6 +57,7 @@ function ProtectedApp() {
         <Route path="/productos" element={<Products />} />
 <Route path="/facturas/:id/imprimir" element={<PrintInvoice />} />
 <Route path="/contactos/:id" element={<ContactProfile />} />
+<Route path="/notas-credito" element={<CreditNotes />} />
       </Routes>
     </Layout>
   );

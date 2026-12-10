@@ -6,12 +6,13 @@ import {
   LayoutDashboard, FileText, Users, UploadCloud, ShieldCheck, Settings,
   Building2, LogOut, Menu, X, ChevronDown, Receipt, BookOpen,
   Calculator, ClipboardList, Briefcase, PieChart, Sparkles, Repeat,
-  Package, Landmark, Send,
+  Package, Landmark, Send, FileX
 } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/facturas', label: 'Facturas', icon: FileText },
+  { to: '/notas-credito', label: 'Notas de crédito', icon: FileX },
   { to: '/emitir', label: 'Emitir al SRI', icon: UploadCloud },
   { to: '/productos', label: 'Productos', icon: Package },
   { to: '/contactos', label: 'Contactos', icon: Users },
