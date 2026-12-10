@@ -21,18 +21,17 @@ const contactSchema = Joi.object({
   retentionRate: Joi.number().min(0).max(100).optional(),
 });
 
-// Crear
+// ─── Crear ────────────────────────────────────────────
 router.post('/', async (req, res, next) => {
   try {
     const { error } = contactSchema.validate(req.body);
     if (error) return res.status(400).json({ message: error.details[0].message });
-
     const contact = await Contact.create({ ...req.body, company: req.company._id });
     res.status(201).json(contact);
   } catch (error) { next(error); }
 });
 
-// Listar
+// ─── Listar ───────────────────────────────────────────
 router.get('/', async (req, res, next) => {
   try {
     const { type, search, page = 1, limit = 50 } = req.query;
@@ -54,7 +53,7 @@ router.get('/', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-// Obtener
+// ─── Obtener ──────────────────────────────────────────
 router.get('/:id', async (req, res, next) => {
   try {
     const c = await Contact.findOne({ _id: req.params.id, company: req.company._id });
@@ -63,33 +62,7 @@ router.get('/:id', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-// Actualizar
-router.put('/:id', async (req, res, next) => {
-  try {
-    const c = await Contact.findOne({ _id: req.params.id, company: req.company._id });
-    if (!c) return res.status(404).json({ message: 'Contacto no encontrado' });
-    const { error } = contactSchema.validate(req.body);
-    if (error) return res.status(400).json({ message: error.details[0].message });
-    Object.assign(c, req.body);
-    await c.save();
-    res.json(c);
-  } catch (error) { next(error); }
-});
-
-// Eliminar
-router.delete('/:id', async (req, res, next) => {
-  try {
-    const hasInvoices = await Invoice.exists({ contact: req.params.id, company: req.company._id });
-    if (hasInvoices) return res.status(400).json({ message: 'El contacto tiene facturas asociadas' });
-    const c = await Contact.findOneAndDelete({ _id: req.params.id, company: req.company._id });
-    if (!c) return res.status(404).json({ message: 'Contacto no encontrado' });
-    res.json({ message: 'Contacto eliminado' });
-  } catch (error) { next(error); }
-});
-
-// ─── Historial de facturas del contacto ──────────────
-const Invoice = require('../models/Invoice');
-
+// ─── Historial de facturas del contacto ───────────────
 router.get('/:id/invoices', async (req, res, next) => {
   try {
     const invoices = await Invoice.find({ company: req.company._id, contact: req.params.id })
@@ -105,16 +78,44 @@ router.get('/:id/invoices', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-// ─── Estado de cuenta (saldo) ────────────────────────
+// ─── Estado de cuenta (saldo pendiente) ───────────────
 router.get('/:id/statement', async (req, res, next) => {
   try {
     const invoices = await Invoice.find({
-      company: req.company._id, contact: req.params.id,
+      company: req.company._id,
+      contact: req.params.id,
       status: { $nin: ['paid', 'cancelled'] },
-    }).select('type number date total dueDate status').sort({ date: -1 });
+    })
+      .select('type number date total dueDate status')
+      .sort({ date: -1 });
     const receivable = invoices.filter((i) => i.type === 'sale').reduce((s, i) => s + (i.total || 0), 0);
     const payable = invoices.filter((i) => i.type === 'purchase').reduce((s, i) => s + (i.total || 0), 0);
     res.json({ invoices, receivable, payable, net: receivable - payable });
   } catch (error) { next(error); }
 });
+
+// ─── Actualizar ───────────────────────────────────────
+router.put('/:id', async (req, res, next) => {
+  try {
+    const c = await Contact.findOne({ _id: req.params.id, company: req.company._id });
+    if (!c) return res.status(404).json({ message: 'Contacto no encontrado' });
+    const { error } = contactSchema.validate(req.body);
+    if (error) return res.status(400).json({ message: error.details[0].message });
+    Object.assign(c, req.body);
+    await c.save();
+    res.json(c);
+  } catch (error) { next(error); }
+});
+
+// ─── Eliminar ─────────────────────────────────────────
+router.delete('/:id', async (req, res, next) => {
+  try {
+    const hasInvoices = await Invoice.exists({ contact: req.params.id, company: req.company._id });
+    if (hasInvoices) return res.status(400).json({ message: 'El contacto tiene facturas asociadas' });
+    const c = await Contact.findOneAndDelete({ _id: req.params.id, company: req.company._id });
+    if (!c) return res.status(404).json({ message: 'Contacto no encontrado' });
+    res.json({ message: 'Contacto eliminado' });
+  } catch (error) { next(error); }
+});
+
 module.exports = router;
