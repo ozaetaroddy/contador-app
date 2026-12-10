@@ -87,4 +87,34 @@ router.delete('/:id', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+// ─── Historial de facturas del contacto ──────────────
+const Invoice = require('../models/Invoice');
+
+router.get('/:id/invoices', async (req, res, next) => {
+  try {
+    const invoices = await Invoice.find({ company: req.company._id, contact: req.params.id })
+      .select('type number date total status')
+      .sort({ date: -1 });
+    const summary = {
+      salesCount: invoices.filter((i) => i.type === 'sale').length,
+      salesTotal: invoices.filter((i) => i.type === 'sale').reduce((s, i) => s + (i.total || 0), 0),
+      purchasesCount: invoices.filter((i) => i.type === 'purchase').length,
+      purchasesTotal: invoices.filter((i) => i.type === 'purchase').reduce((s, i) => s + (i.total || 0), 0),
+    };
+    res.json({ invoices, summary });
+  } catch (error) { next(error); }
+});
+
+// ─── Estado de cuenta (saldo) ────────────────────────
+router.get('/:id/statement', async (req, res, next) => {
+  try {
+    const invoices = await Invoice.find({
+      company: req.company._id, contact: req.params.id,
+      status: { $nin: ['paid', 'cancelled'] },
+    }).select('type number date total dueDate status').sort({ date: -1 });
+    const receivable = invoices.filter((i) => i.type === 'sale').reduce((s, i) => s + (i.total || 0), 0);
+    const payable = invoices.filter((i) => i.type === 'purchase').reduce((s, i) => s + (i.total || 0), 0);
+    res.json({ invoices, receivable, payable, net: receivable - payable });
+  } catch (error) { next(error); }
+});
 module.exports = router;

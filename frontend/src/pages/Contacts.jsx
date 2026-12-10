@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../api/axios';
+import { useNavigate } from 'react-router-dom';
 
 const EMPTY = { name: '', type: 'client', taxId: '', email: '', phone: '', address: '' };
 
@@ -12,6 +13,7 @@ export default function Contacts() {
   const [form, setForm] = useState(EMPTY);
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState('');
+  const navigate = useNavigate();
 
   const load = async () => {
     setLoading(true);
@@ -159,6 +161,12 @@ export default function Contacts() {
                   <td className="p-3 text-slate-600">{c.email || '—'}</td>
                   <td className="p-3 text-slate-600">{c.phone || '—'}</td>
                   <td className="p-3 text-right space-x-2">
+                    <button
+  onClick={() => navigate(`/contactos/${c._id}`)}
+  className="text-xs text-slate-600 hover:underline"
+>
+  Ver perfil
+</button>
                     <button onClick={() => openEdit(c)} className="text-blue-600 hover:underline text-xs">Editar</button>
                     <button onClick={() => remove(c._id)} className="text-red-600 hover:underline text-xs">Eliminar</button>
                   </td>
