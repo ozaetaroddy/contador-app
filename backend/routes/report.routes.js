@@ -292,4 +292,110 @@ router.get('/:type/pdf', async (req, res, next) => {
     res.send(pdf);
   } catch (error) { next(error); }
 });
+const Product = require('../models/Product');
+
+// ─── Inventario actual ───────────────────────
+router.get('/inventory', async (req, res, next) => {
+  try {
+    const products = await Product.find({ company: req.company._id, type: 'product', trackStock: true }).sort({ name: 1 });
+    const totalValue = products.reduce((s, p) => s + (p.stock * p.avgCost || 0), 0);
+    const totalRetailValue = products.reduce((s, p) => s + (p.stock * p.price || 0), 0);
+    const lowStock = products.filter(p => p.stock <= p.minStock);
+    res.json({
+      summary: {
+        totalProducts: products.length,
+        totalValue: Number(totalValue.toFixed(2)),
+        totalRetailValue: Number(totalRetailValue.toFixed(2)),
+        lowStockCount: lowStock.length,
+      },
+      products: products.map(p => ({
+        _id: p._id, code: p.code, name: p.name, stock: p.stock, minStock: p.minStock,
+        unit: p.unit, avgCost: p.avgCost, price: p.price,
+        totalValue: Number((p.stock * p.avgCost).toFixed(2)),
+        lowStock: p.stock <= p.minStock,
+      })),
+    });
+  } catch (error) { next(error); }
+});
+
+// ─── Ventas / compras por período ────────────
+router.get('/sales-by-period', async (req, res, next) => {
+  try {
+    const { type = 'sale', groupBy = 'day', from, to } = req.query;
+    const filter = { company: req.company._id, type };
+    if (from || to) {
+      filter.date = {};
+      if (from) filter.date.$gte = new Date(from);
+      if (to) filter.date.$lte = new Date(to);
+    }
+
+    const invoices = await Invoice.find(filter).sort({ date: 1 });
+    const map = {};
+
+    invoices.forEach(inv => {
+      const d = new Date(inv.date);
+      let key;
+      if (groupBy === 'month') key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      else if (groupBy === 'year') key = String(d.getFullYear());
+      else key = d.toISOString().split('T')[0];
+
+      if (!map[key]) map[key] = { date: key, count: 0, subtotal: 0, tax: 0, total: 0 };
+      map[key].count += 1;
+      map[key].subtotal += inv.subtotal || 0;
+      map[key].tax += inv.taxTotal || 0;
+      map[key].total += inv.total || 0;
+    });
+
+    const periods = Object.values(map).map(p => ({
+      ...p,
+      subtotal: Number(p.subtotal.toFixed(2)),
+      tax: Number(p.tax.toFixed(2)),
+      total: Number(p.total.toFixed(2)),
+    }));
+
+    res.json({
+      type,
+      groupBy,
+      totals: {
+        count: periods.reduce((s, p) => s + p.count, 0),
+        subtotal: Number(periods.reduce((s, p) => s + p.subtotal, 0).toFixed(2)),
+        tax: Number(periods.reduce((s, p) => s + p.tax, 0).toFixed(2)),
+        total: Number(periods.reduce((s, p) => s + p.total, 0).toFixed(2)),
+      },
+      periods,
+    });
+  } catch (error) { next(error); }
+});
+
+// ─── Top productos vendidos ──────────────────
+router.get('/product-ranking', async (req, res, next) => {
+  try {
+    const { type = 'sale', from, to, limit = 20 } = req.query;
+    const filter = { company: req.company._id, type };
+    if (from || to) {
+      filter.date = {};
+      if (from) filter.date.$gte = new Date(from);
+      if (to) filter.date.$lte = new Date(to);
+    }
+
+    const invoices = await Invoice.find(filter);
+    const ranking = {};
+
+    invoices.forEach(inv => {
+      (inv.items || []).forEach(it => {
+        const key = it.productCode || it.description;
+        if (!ranking[key]) ranking[key] = { code: key, description: it.description, quantity: 0, total: 0 };
+        ranking[key].quantity += Number(it.quantity) || 0;
+        ranking[key].total += (Number(it.quantity) * Number(it.unitPrice) - (it.discount || 0)) || 0;
+      });
+    });
+
+    const sorted = Object.values(ranking)
+      .sort((a, b) => b.total - a.total)
+      .slice(0, parseInt(limit))
+      .map(r => ({ ...r, total: Number(r.total.toFixed(2)) }));
+
+    res.json({ ranking: sorted });
+  } catch (error) { next(error); }
+});
 module.exports = router;

@@ -18,6 +18,8 @@ import Reports from './pages/Reports';
 import Payroll from './pages/Payroll';
 import FinancialStatements from './pages/FinancialStatements';
 import BankReconciliation from './pages/BankReconciliation';
+import Products from './pages/Products';
+import PrintInvoice from './pages/PrintInvoice';
 
 function ProtectedApp() {
   const { user, loading } = useAuth();
@@ -50,6 +52,8 @@ function ProtectedApp() {
         <Route path="/ajustes" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
         <Route path="/conciliacion" element={<BankReconciliation />} />
+        <Route path="/productos" element={<Products />} />
+<Route path="/facturas/:id/imprimir" element={<PrintInvoice />} />
       </Routes>
     </Layout>
   );

@@ -13,6 +13,7 @@ const NAV = [
   { to: '/facturas', label: 'Facturas', icon: FileText },
   { to: '/emitir', label: 'Emitir al SRI', icon: UploadCloud },
   { to: '/contactos', label: 'Contactos', icon: Users },
+  { to: '/productos', label: 'Productos', icon: Package },
   { section: 'Contabilidad' },
   { to: '/retenciones', label: 'Retenciones', icon: Receipt },
   { to: '/plan-cuentas', label: 'Plan de cuentas', icon: BookOpen },

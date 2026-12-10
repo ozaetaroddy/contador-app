@@ -22,6 +22,7 @@ const journalRoutes = require('./routes/journal.routes');
 const reportRoutes = require('./routes/report.routes');
 const rideRoutes = require('./routes/ride.routes');
 const bankRoutes = require('./routes/bank.routes');
+const productRoutes = require('./routes/product.routes');
 
 // ─── Servicios de arranque ──────────────────────────
 const { startCronJobs } = require('./services/cron.service');
@@ -103,6 +104,7 @@ app.use('/api/journal', journalRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/bank', bankRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/products', productRoutes);
 
 // ─── 8. 404 handler para rutas no encontradas ───────
 app.use((req, res) => {
