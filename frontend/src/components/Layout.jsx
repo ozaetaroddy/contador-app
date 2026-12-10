@@ -5,26 +5,27 @@ import { useCompany } from '../context/CompanyContext';
 import {
   LayoutDashboard, FileText, Users, UploadCloud, ShieldCheck, Settings,
   Building2, LogOut, Menu, X, ChevronDown, Receipt, BookOpen,
-  Calculator, ClipboardList, Briefcase, PieChart, Sparkles, Repeat, Landmark
+  Calculator, ClipboardList, Briefcase, PieChart, Sparkles, Repeat,
+  Package, Landmark, Send,
 } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/facturas', label: 'Facturas', icon: FileText },
   { to: '/emitir', label: 'Emitir al SRI', icon: UploadCloud },
-  { to: '/contactos', label: 'Contactos', icon: Users },
   { to: '/productos', label: 'Productos', icon: Package },
+  { to: '/contactos', label: 'Contactos', icon: Users },
   { section: 'Contabilidad' },
   { to: '/retenciones', label: 'Retenciones', icon: Receipt },
   { to: '/plan-cuentas', label: 'Plan de cuentas', icon: BookOpen },
   { to: '/asientos', label: 'Libro diario', icon: Calculator },
+  { to: '/conciliacion', label: 'Conciliación bancaria', icon: Landmark },
   { section: 'Reportes' },
   { to: '/reportes', label: 'Reportes SRI', icon: ClipboardList },
   { to: '/nomina', label: 'Nómina', icon: Briefcase },
   { to: '/estados-financieros', label: 'Estados financieros', icon: PieChart },
   { section: 'Configuración' },
   { to: '/certificado', label: 'Certificado', icon: ShieldCheck },
-  { to: '/conciliacion', label: 'Conciliación bancaria', icon: Landmark },
   { to: '/ajustes', label: 'Ajustes', icon: Settings },
 ];
 
@@ -59,7 +60,6 @@ export default function Layout({ children }) {
           </div>
         </div>
 
-        {/* Selector de empresa */}
         {activeCompany && (
           <div className="relative">
             <button
@@ -73,10 +73,14 @@ export default function Layout({ children }) {
                 <Building2 className="w-4 h-4" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium text-white truncate">{activeCompany.nombreComercial || activeCompany.razonSocial}</p>
+                <p className="text-xs font-medium text-white truncate">
+                  {activeCompany.nombreComercial || activeCompany.razonSocial}
+                </p>
                 <p className="text-[10px] text-slate-400 truncate">RUC: {activeCompany.ruc}</p>
               </div>
-              <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${companyMenu ? 'rotate-180' : ''}`} />
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 transition-transform ${companyMenu ? 'rotate-180' : ''}`}
+              />
             </button>
             {companyMenu && (
               <div className="absolute top-full left-0 right-0 mt-1 bg-slate-800 border border-slate-700 rounded-xl overflow-hidden shadow-xl z-20">
@@ -97,7 +101,10 @@ export default function Layout({ children }) {
         {NAV.map((item, i) => {
           if (item.section) {
             return (
-              <p key={i} className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider px-3 pt-4 pb-1">
+              <p
+                key={i}
+                className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider px-3 pt-4 pb-1"
+              >
                 {item.section}
               </p>
             );
@@ -171,11 +178,9 @@ export default function Layout({ children }) {
           <div className="w-6" />
         </header>
 
-        <main className="flex-1 p-4 md:p-6 overflow-y-auto">
-          {children}
-        </main>
+        <main className="flex-1 p-4 md:p-6 overflow-y-auto">{children}</main>
 
-        <footer className="text-center text-xs text-slate-500 py-3 border-t bg-white">
+        <footer className="text-center text-xs text-slate-500 py-3 border-t bg-white print:hidden">
           © 2026 ContadorApp · Desarrollado por <strong>Roddy Ismael Ozaeta Cedeño</strong> · RUC: 1314899178001
         </footer>
       </div>
