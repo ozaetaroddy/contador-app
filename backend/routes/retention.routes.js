@@ -31,14 +31,11 @@ const retentionSchema = Joi.object({
   })).default([]),
 });
 
-const { requireCompany } = require('../middleware/company.middleware');
-const { requireRole } = require('../middleware/role.middleware');
-router.post('/', protect, requireCompany, requireRole('owner', 'admin', 'accountant'), async (req, res) => {
+router.post('/', async (req, res, next) => {
   try {
     const { error } = retentionSchema.validate(req.body);
     if (error) return res.status(400).json({ message: error.details[0].message });
 
-    // Secuencial
     const seq = await Sequence.findOneAndUpdate(
       { company: req.company._id, documentType: 'RETENCION' },
       { $inc: { value: 1 } },
