@@ -31,6 +31,20 @@ export default function Reports() {
     a.href = url; a.download = `${tab}-${year}-${month}.json`; a.click();
     URL.revokeObjectURL(url);
   };
+  const downloadExcel = async (endpoint, filename) => {
+  const token = localStorage.getItem('token');
+  const baseUrl = import.meta.env.VITE_API_BASE_URL;
+  const res = await fetch(`${baseUrl}${endpoint}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+};
 
   return (
     <div>
@@ -66,7 +80,12 @@ export default function Reports() {
           <button onClick={exportJson} className="border px-4 py-2 rounded-xl text-sm flex items-center gap-2">
             <Download className="w-4 h-4" /> Exportar JSON
           </button>
+          
         )}
+        <button onClick={() => downloadExcel('/reports/invoices/excel?type=sale', 'ventas.xlsx')}>
+  Exportar ventas a Excel
+</button>
+
       </div>
 
       {!data && !loading && (
