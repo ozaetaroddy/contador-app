@@ -1,112 +1,562 @@
+const mongoose = require('mongoose');
+const Joi = require('joi');
 const { createSriClient, emitirFactura, emitirRetencion } = require('../services/sri.service');
-const User = require('../models/User');
 const Company = require('../models/Company');
+const Invoice = require('../models/Invoice');
 const Retention = require('../models/Retention');
 
-// ─── Emitir factura al SRI ───────────────────────────
-exports.emitir = async (req, res, next) => {
-  try {
-    const user = await User.findById(req.user._id).select('+p12Encrypted +p12PasswordEncrypted');
-    if (!user || !user.p12Encrypted) {
-      return res.status(400).json({
-        message: 'No hay certificado configurado. Súbelo primero en /api/certificates/upload',
-      });
-    }
-    if (!user.ruc || !user.razonSocial || !user.dirMatriz) {
-      return res.status(400).json({
-        message: 'Faltan datos del emisor (RUC, razón social, dirección matriz)',
-      });
-    }
-
-    const sriClient = createSriClient(user);
-    const resultado = await emitirFactura(sriClient, req.body);
-
-    res.json({
-      estado: resultado.estado,
-      claveAcceso: resultado.claveAcceso,
-      numeroAutorizacion: resultado.numeroAutorizacion,
-      xmlFirmado: resultado.xmlFirmado,
-      mensajes: resultado.mensajes,
-    });
-  } catch (error) { next(error); }
+// ─── Helpers ────────────────────────────────────────
+const log = (level, msg) => {
+  const prefix = { info: '📘', warn: '⚠️', error: '❌' }[level] || '•';
+  console[level === 'error' ? 'error' : 'log'](`${prefix} [factura] ${msg}`);
 };
 
-// ─── Emitir retención al SRI ─────────────────────────
-exports.emitirRetencionSRI = async (req, res, next) => {
+const shortId = (id) => String(id || '').slice(-6);
+
+// 🔧 FIX 6: usar getUTC* para que la fecha no dependa del TZ del servidor
+const formatSRI = (date) => {
+  const d = new Date(date);
+  if (isNaN(d.getTime())) return '';
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}/${mm}/${d.getUTCFullYear()}`;
+};
+
+const periodoSRI = (date) => {
+  const d = new Date(date);
+  if (isNaN(d.getTime())) return '';
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${mm}/${d.getUTCFullYear()}`;
+};
+
+// Si 'sent' lleva > N min, permitir reintento
+const STALE_SENT_MINUTES = 10;
+const isStaleSent = (doc) => {
+  if (doc.sriStatus !== 'sent') return false;
+  const sentAt = doc.sentToSRIAt ? new Date(doc.sentToSRIAt) : null;
+  if (!sentAt) return true;
+  return Date.now() - sentAt.getTime() > STALE_SENT_MINUTES * 60 * 1000;
+};
+
+// 🔧 FIX 4: fallback robusto del sujeto retenido aunque el contacto esté borrado
+const resolveSupplierSnapshot = (retention) => {
+  if (retention.supplierSnapshot?.taxId) return retention.supplierSnapshot;
+  if (retention.contact) {
+    return {
+      name: retention.contact.name,
+      taxId: retention.contact.taxId,
+      taxType: retention.contact.taxType,
+      email: retention.contact.email,
+      address: retention.contact.address,
+      isRimpe: retention.contact.isRimpe,
+      rimpeType: retention.contact.rimpeType,
+    };
+  }
+  return null;
+};
+
+// ─── Validación Joi del payload legacy ──────────────
+const facturaItemSchema = Joi.object({
+  codigoPrincipal: Joi.string().allow('').max(50).optional(),
+  codigoAuxiliar: Joi.string().allow('').max(50).optional(),
+  descripcion: Joi.string().min(1).max(300).required(),
+  cantidad: Joi.number().min(0.0001).required(),
+  precioUnitario: Joi.number().min(0).required(),
+  descuento: Joi.number().min(0).default(0),
+  precioTotalSinImpuesto: Joi.number().min(0).required(),
+  impuestos: Joi.array().items(
+    Joi.object({
+      codigo: Joi.string().valid('2', '3').required(),
+      codigoPorcentaje: Joi.string().required(),
+      tarifa: Joi.number().min(0).required(),
+      baseImponible: Joi.number().min(0).required(),
+      valor: Joi.number().min(0).required(),
+    })
+  ).min(1).required(),
+});
+
+const facturaSchema = Joi.object({
+  invoiceId: Joi.string().optional(),
+  fechaEmision: Joi.string().pattern(/^\d{2}\/\d{2}\/\d{4}$/).optional(),
+  tipoIdentificacionComprador: Joi.string().required(),
+  razonSocialComprador: Joi.string().min(1).max(300).required(),
+  identificacionComprador: Joi.string().min(1).max(20).required(),
+  totalSinImpuestos: Joi.number().min(0).required(),
+  totalConImpuestos: Joi.array().items(
+    Joi.object({
+      codigo: Joi.string().required(),
+      codigoPorcentaje: Joi.string().required(),
+      baseImponible: Joi.number().min(0).required(),
+      valor: Joi.number().min(0).required(),
+    })
+  ).min(1).required(),
+  propina: Joi.number().min(0).default(0),
+  importeTotal: Joi.number().min(0).required(),
+  moneda: Joi.string().default('DOLAR'),
+  pagos: Joi.array().items(
+    Joi.object({
+      formaPago: Joi.string().required(),
+      total: Joi.number().min(0).required(),
+    })
+  ).min(1).required(),
+  detalles: Joi.array().items(facturaItemSchema).min(1).required(),
+});
+
+// ─── Construir payload SRI desde un Invoice ─────────
+const buildFacturaPayloadFromInvoice = (invoice) => {
+  const items = invoice.items || [];
+  const detalles = items.map((it, i) => {
+    const line = Number(it.quantity) * Number(it.unitPrice);
+    const disc = Number(it.discount || 0);
+    const base = line - disc;
+    const taxVal = base * (Number(it.taxRate || 0) / 100);
+    return {
+      codigoPrincipal: it.productCode || `ITEM${i + 1}`,
+      descripcion: it.description,
+      cantidad: Number(it.quantity),
+      precioUnitario: Number(it.unitPrice),
+      descuento: disc,
+      precioTotalSinImpuesto: Number(base.toFixed(2)),
+      impuestos: [{
+        codigo: '2',
+        codigoPorcentaje: '4',
+        tarifa: Number(it.taxRate || 0),
+        baseImponible: Number(base.toFixed(2)),
+        valor: Number(taxVal.toFixed(2)),
+      }],
+    };
+  });
+
+  const formaPago =
+    invoice.paymentMethod === 'transfer' ? '20' :
+    invoice.paymentMethod === 'card' ? '19' :
+    invoice.paymentMethod === 'credit' ? '20' : '01';
+
+  return {
+    fechaEmision: formatSRI(invoice.date),
+    tipoIdentificacionComprador: invoice.contact?.taxType || '05',
+    razonSocialComprador: invoice.contact?.name || 'CONSUMIDOR FINAL',
+    identificacionComprador: invoice.contact?.taxId || '9999999999999',
+    totalSinImpuestos: Number((invoice.subtotal || 0).toFixed(2)),
+    totalConImpuestos: [{
+      codigo: '2',
+      codigoPorcentaje: '4',
+      baseImponible: Number((invoice.subtotal || 0).toFixed(2)),
+      valor: Number((invoice.taxTotal || 0).toFixed(2)),
+    }],
+    propina: 0,
+    importeTotal: Number((invoice.total || 0).toFixed(2)),
+    moneda: 'DOLAR',
+    pagos: [{ formaPago, total: Number((invoice.total || 0).toFixed(2)) }],
+    detalles,
+  };
+};
+
+// ─── POST /api/facturas/emitir ──────────────────────
+exports.emitir = async (req, res, next) => {
+  let invoice = null;
   try {
-    const { id } = req.params;
-
-    const retention = await Retention.findOne({
-      _id: id,
-      company: req.company._id,
-    }).populate('contact');
-
-    if (!retention) return res.status(404).json({ message: 'Retención no encontrada' });
-
-    // La empresa es la que tiene el certificado ahora (modelo multiempresa)
-    const company = await Company.findById(req.company._id)
-      .select('+certificado.p12Encrypted +certificado.p12PasswordEncrypted');
-
-    if (!company?.certificado?.p12Encrypted) {
+    const company = await Company.findById(req.company._id).select(
+      '+certificado.p12Encrypted +certificado.p12PasswordEncrypted'
+    );
+    if (!company) return res.status(404).json({ message: 'Empresa no encontrada' });
+    if (!company.certificado?.p12Encrypted) {
       return res.status(400).json({
-        message: 'La empresa no tiene certificado configurado. Súbelo primero en /api/certificates/upload',
+        message: 'La empresa no tiene certificado configurado. Súbelo primero en Certificado.',
       });
+    }
+    if (!company.ruc || !company.razonSocial || !company.dirMatriz) {
+      return res.status(400).json({
+        message: 'Faltan datos del emisor (RUC, razón social o dirección matriz). Edítalos en Ajustes.',
+      });
+    }
+
+    let payload;
+
+    // Modo 1: invoiceId → carga y emite
+    if (req.body.invoiceId) {
+      if (!mongoose.Types.ObjectId.isValid(req.body.invoiceId)) {
+        return res.status(400).json({ message: 'invoiceId inválido' });
+      }
+      invoice = await Invoice.findOne({
+        _id: req.body.invoiceId,
+        company: req.company._id,
+      })
+        .populate('contact', 'name tradeName taxId taxType email address')
+        .select('+xmlFirmado');
+
+      if (!invoice) return res.status(404).json({ message: 'Factura no encontrada' });
+
+      if (invoice.status === 'cancelled') {
+        return res.status(400).json({ message: 'No se puede emitir una factura cancelada' });
+      }
+      if (invoice.sriStatus === 'authorized') {
+        return res.status(400).json({ message: 'Esta factura ya fue autorizada por el SRI' });
+      }
+      if (invoice.sriStatus === 'sent' && !isStaleSent(invoice)) {
+        const mins = Math.round((Date.now() - new Date(invoice.sentToSRIAt).getTime()) / 60000);
+        return res.status(409).json({
+          message: `La factura está en proceso (enviada hace ${mins} min). Espera ${STALE_SENT_MINUTES - mins} min o reintenta.`,
+          sriStatus: invoice.sriStatus,
+        });
+      }
+      if (!Array.isArray(invoice.items) || invoice.items.length === 0) {
+        return res.status(400).json({ message: 'La factura no tiene ítems' });
+      }
+
+      payload = buildFacturaPayloadFromInvoice(invoice);
+    } else {
+      // Modo 2: payload SRI directo (compatibilidad con frontend)
+      const { error, value } = facturaSchema.validate(req.body, { abortEarly: false });
+      if (error) {
+        return res.status(400).json({
+          message: error.details.map((d) => d.message).join(' | '),
+        });
+      }
+      if (!value.fechaEmision) value.fechaEmision = formatSRI(new Date());
+      payload = value;
+    }
+
+    // Marcar 'sent' ANTES de llamar al SRI (idempotencia)
+    if (invoice) {
+      invoice.sriStatus = 'sent';
+      invoice.sentToSRIAt = new Date();
+      await invoice.save();
+      log('info', `[${shortId(invoice._id)}] Enviando factura ${invoice.number} al SRI...`);
     }
 
     const sriClient = createSriClient(company);
 
-    const retentionData = {
-      fechaEmision: new Date(retention.date).toLocaleDateString('es-EC'),
-      tipoIdentificacionSujetoRetenido: retention.contact?.taxType || '04',
-      razonSocialSujetoRetenido: retention.contact?.name,
-      identificacionSujetoRetenido: retention.contact?.taxId,
-      periodoFiscal: `${new Date(retention.date).getMonth() + 1}/${new Date(retention.date).getFullYear()}`,
-      tipoComprobante: retention.invoiceRef?.type || '01',
-      numeroComprobante: retention.invoiceRef?.number,
-      fechaEmisionComprobante: new Date(
-        retention.invoiceRef?.date || retention.date
-      ).toLocaleDateString('es-EC'),
-      impuestos: [
-        ...(retention.rentRetentions || []).map((r) => ({
-          codigo: '1',
-          codigoRetencion: r.codigo,
-          baseImponible: r.baseImponible,
-          porcentajeRetener: r.porcentaje,
-          valorRetenido: r.valor,
-          codigoDocSustento: '01',
-          numDocSustento: retention.invoiceRef?.number,
-          fechaEmisionDocSustento: new Date(
-            retention.invoiceRef?.date || retention.date
-          ).toLocaleDateString('es-EC'),
-        })),
-        ...(retention.ivaRetentions || []).map((r) => ({
-          codigo: '2',
-          codigoRetencion: r.codigo,
-          baseImponible: r.baseImponible,
-          porcentajeRetener: r.porcentaje,
-          valorRetenido: r.valor,
-          codigoDocSustento: '01',
-          numDocSustento: retention.invoiceRef?.number,
-          fechaEmisionDocSustento: new Date(
-            retention.invoiceRef?.date || retention.date
-          ).toLocaleDateString('es-EC'),
-        })),
-      ],
-    };
+    let resultado;
+    try {
+      resultado = await emitirFactura(sriClient, payload);
+    } catch (sriErr) {
+      log('error', `[${shortId(invoice?._id)}] Error técnico SRI: ${sriErr.message}`);
+      if (invoice) {
+        invoice.sriStatus = 'error';
+        invoice.markAsReturned([
+          { codigo: 'TECH', mensaje: sriErr.message, tipo: 'error' },
+        ]);
+        if (sriErr.claveAcceso) invoice.claveAcceso = sriErr.claveAcceso;
+        await invoice.save();
+      }
+      return res.status(502).json({
+        message: 'Error al comunicarse con el SRI. Se puede reintentar.',
+        detail: sriErr.message,
+        sriStatus: invoice?.sriStatus,
+        invoiceId: invoice?._id || null,
+      });
+    }
 
-    const result = await emitirRetencion(sriClient, retentionData);
+    // Persistir resultado estructurado
+    if (invoice) {
+      if (resultado?.estado === 'AUTORIZADO') {
+        invoice.markAsAuthorized({
+          claveAcceso: resultado.claveAcceso,
+          numeroAutorizacion: resultado.numeroAutorizacion,
+          xmlFirmado: resultado.xmlFirmado,
+        });
+      } else {
+        invoice.markAsReturned(resultado?.mensajes || [
+          { codigo: resultado?.estado || 'UNKNOWN', mensaje: 'Sin mensajes del SRI' },
+        ]);
+        if (resultado?.claveAcceso) invoice.claveAcceso = resultado.claveAcceso;
+        if (resultado?.xmlFirmado) invoice.xmlFirmado = resultado.xmlFirmado;
+      }
+      invoice.updatedBy = req.user._id;
+      await invoice.save();
+    }
 
-    retention.claveAcceso = result.claveAcceso;
-    retention.numeroAutorizacion = result.numeroAutorizacion;
-    retention.xmlFirmado = result.xmlFirmado;
-    retention.sriStatus = result.estado === 'AUTORIZADO' ? 'authorized' : 'returned';
-    await retention.save();
+    log(
+      'info',
+      `[${shortId(invoice?._id)}] Emisión ${invoice?.number || '(directa)'}: ${resultado?.estado || 'ERROR'}`
+    );
 
     res.json({
-      estado: result.estado,
-      claveAcceso: result.claveAcceso,
-      numeroAutorizacion: result.numeroAutorizacion,
-      mensajes: result.mensajes,
+      estado: resultado?.estado || 'ERROR',
+      claveAcceso: resultado?.claveAcceso || null,
+      numeroAutorizacion: resultado?.numeroAutorizacion || null,
+      mensajes: resultado?.mensajes || [],
+      invoiceId: invoice?._id || null,
+      sriStatus: invoice?.sriStatus || null,
     });
+  } catch (error) {
+    log('error', `Error emitiendo factura: ${error.message}`);
+    next(error);
+  }
+};
+
+// ─── GET /api/facturas/:invoiceId/check-sri ─────────
+exports.checkInvoiceSriStatus = async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.invoiceId)) {
+      return res.status(400).json({ message: 'ID inválido' });
+    }
+    const invoice = await Invoice.findOne({
+      _id: req.params.invoiceId,
+      company: req.company._id,
+    }).select('+xmlFirmado number sriStatus claveAcceso numeroAutorizacion authorizedAt sentToSRIAt sriMessages');
+
+    if (!invoice) return res.status(404).json({ message: 'Factura no encontrada' });
+
+    res.json({
+      number: invoice.number,
+      sriStatus: invoice.sriStatus,
+      claveAcceso: invoice.claveAcceso || null,
+      numeroAutorizacion: invoice.numeroAutorizacion || null,
+      authorizedAt: invoice.authorizedAt || null,
+      sentToSRIAt: invoice.sentToSRIAt || null,
+      hasXml: !!invoice.xmlFirmado,
+      isAuthorized: invoice.sriStatus === 'authorized',
+      sriMessages: invoice.sriMessages || [],
+      canRetry: isStaleSent(invoice) || invoice.sriStatus === 'error' || invoice.sriStatus === 'returned',
+    });
+  } catch (error) { next(error); }
+};
+
+// ─── GET /api/facturas/:invoiceId/xml ───────────────
+exports.downloadInvoiceXml = async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.invoiceId)) {
+      return res.status(400).json({ message: 'ID inválido' });
+    }
+    const invoice = await Invoice.findOne({
+      _id: req.params.invoiceId,
+      company: req.company._id,
+    }).select('+xmlFirmado number claveAcceso');
+
+    if (!invoice) return res.status(404).json({ message: 'Factura no encontrada' });
+    if (!invoice.xmlFirmado) {
+      return res.status(400).json({ message: 'La factura no tiene XML generado' });
+    }
+    const filename = `${invoice.claveAcceso || invoice.number}.xml`;
+    const buffer = Buffer.from(invoice.xmlFirmado, 'utf-8');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Length', buffer.length);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  } catch (error) { next(error); }
+};
+
+// ─── POST /api/facturas/retencion/:id ───────────────
+exports.emitirRetencionSRI = async (req, res, next) => {
+  let retention = null;
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'ID inválido' });
+    }
+
+    retention = await Retention.findOne({
+      _id: id,
+      company: req.company._id,
+    })
+      .populate('contact', 'name taxId taxType email address isRimpe rimpeType')
+      .select('+xmlFirmado');
+
+    if (!retention) return res.status(404).json({ message: 'Retención no encontrada' });
+
+    // 🔧 FIX 5: usar método del modelo (valida sustento, impuestos, total)
+    const canSend = retention.canBeSentToSRI();
+    if (!canSend.canSend) {
+      return res.status(400).json({ message: canSend.reason });
+    }
+
+    // Idempotencia para 'sent' reciente
+    if (retention.sriStatus === 'sent' && !isStaleSent(retention)) {
+      return res.status(409).json({
+        message: 'La retención está en proceso de envío. Espera unos minutos.',
+        sriStatus: retention.sriStatus,
+      });
+    }
+
+    // 🔧 FIX 4: fallback robusto del sujeto retenido
+    const supplier = resolveSupplierSnapshot(retention);
+    if (!supplier?.taxId) {
+      return res.status(400).json({
+        message: 'El sujeto retenido no tiene RUC/Cédula registrado (ni en snapshot ni en contacto)',
+      });
+    }
+
+    const company = await Company.findById(req.company._id).select(
+      '+certificado.p12Encrypted +certificado.p12PasswordEncrypted'
+    );
+    if (!company?.certificado?.p12Encrypted) {
+      return res.status(400).json({ message: 'La empresa no tiene certificado configurado' });
+    }
+
+    // 🔧 FIX 5: validar que la empresa sea agente de retención
+    if (!company.agenteRetencion || !String(company.agenteRetencion).trim()) {
+      return res.status(400).json({
+        message:
+          'La empresa no tiene número de resolución de agente de retención. Configúralo en Ajustes.',
+      });
+    }
+
+    // 🔧 FIX 1 + 2: usar `sustento` en lugar de `invoiceRef`
+    const sustento = retention.sustento || {};
+    if (!sustento.numero) {
+      return res.status(400).json({
+        message: 'La retención no tiene documento de sustento configurado',
+      });
+    }
+
+    const fechaRet = formatSRI(retention.date);
+    const fechaSustento = formatSRI(sustento.fechaEmision || retention.date);
+
+    // Construir líneas de impuestos (renta + IVA)
+    const impuestos = [
+      ...(retention.rentRetentions || []).map((r) => ({
+        codigo: '1', // 1 = Renta
+        codigoRetencion: r.codigo,
+        baseImponible: Number(r.baseImponible),
+        porcentajeRetener: Number(r.porcentaje),
+        valorRetenido: Number(r.valor),
+        codigoDocSustento: sustento.codigo || '01',
+        numDocSustento: sustento.numero,
+        fechaEmisionDocSustento: fechaSustento,
+        // 🔧 FIX 3: incluir autorización del sustento si existe
+        numAutDocSustento: sustento.numeroAutorizacion || undefined,
+      })),
+      ...(retention.ivaRetentions || []).map((r) => ({
+        codigo: '2', // 2 = IVA
+        codigoRetencion: r.codigo,
+        baseImponible: Number(r.baseImponible),
+        porcentajeRetener: Number(r.porcentaje),
+        valorRetenido: Number(r.valor),
+        codigoDocSustento: sustento.codigo || '01',
+        numDocSustento: sustento.numero,
+        fechaEmisionDocSustento: fechaSustento,
+        numAutDocSustento: sustento.numeroAutorizacion || undefined,
+      })),
+    ];
+
+    if (impuestos.length === 0) {
+      return res.status(400).json({
+        message: 'La retención no tiene impuestos para declarar (Renta o IVA)',
+      });
+    }
+
+    // 🔧 FIX 2: tipoComprobante viene del sustento, no de invoiceRef
+    const retentionData = {
+      fechaEmision: fechaRet,
+      tipoIdentificacionSujetoRetenido: supplier.taxType || '04',
+      razonSocialSujetoRetenido: supplier.name,
+      identificacionSujetoRetenido: supplier.taxId,
+      periodoFiscal: periodoSRI(retention.date),
+      tipoComprobante: sustento.codigo || '01',
+      numeroComprobante: sustento.numero,
+      fechaEmisionComprobante: fechaSustento,
+      // 🔧 FIX 5: incluir datos del agente
+      contribuyenteEspecial: company.contribuyenteEspecial || undefined,
+      agenteRetencion: company.agenteRetencion,
+      obligadoContabilidad: company.obligadoContabilidad !== false,
+      impuestos,
+    };
+
+    // Marcar 'sent' antes de llamar
+    retention.sriStatus = 'sent';
+    retention.sentToSRIAt = new Date();
+    await retention.save();
+    log('info', `[${shortId(retention._id)}] Enviando retención ${retention.number} al SRI...`);
+
+    const sriClient = createSriClient(company);
+
+    let result;
+    try {
+      result = await emitirRetencion(sriClient, retentionData);
+    } catch (sriErr) {
+      log('error', `[${shortId(retention._id)}] Error técnico: ${sriErr.message}`);
+      retention.sriStatus = 'error';
+      retention.markAsReturned([{ codigo: 'TECH', mensaje: sriErr.message, tipo: 'error' }]);
+      if (sriErr.claveAcceso) retention.claveAcceso = sriErr.claveAcceso;
+      await retention.save();
+      return res.status(502).json({
+        message: 'Error al comunicarse con el SRI. Se puede reintentar.',
+        detail: sriErr.message,
+        sriStatus: retention.sriStatus,
+      });
+    }
+
+    if (result?.estado === 'AUTORIZADO') {
+      retention.markAsAuthorized({
+        claveAcceso: result.claveAcceso,
+        numeroAutorizacion: result.numeroAutorizacion,
+        xmlFirmado: result.xmlFirmado,
+      });
+    } else {
+      retention.markAsReturned(result?.mensajes || []);
+      if (result?.claveAcceso) retention.claveAcceso = result.claveAcceso;
+      if (result?.xmlFirmado) retention.xmlFirmado = result.xmlFirmado;
+    }
+    retention.updatedBy = req.user._id;
+    await retention.save();
+
+    log('info', `[${shortId(retention._id)}] Retención ${retention.number}: ${result?.estado || 'ERROR'}`);
+
+    res.json({
+      estado: result?.estado || 'ERROR',
+      claveAcceso: result?.claveAcceso || null,
+      numeroAutorizacion: result?.numeroAutorizacion || null,
+      mensajes: result?.mensajes || [],
+      sriStatus: retention.sriStatus,
+    });
+  } catch (error) {
+    log('error', `Error emitiendo retención: ${error.message}`);
+    next(error);
+  }
+};
+
+// ─── GET /api/facturas/retencion/:id/check-sri ──────
+exports.checkRetentionSriStatus = async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'ID inválido' });
+    }
+    const retention = await Retention.findOne({
+      _id: req.params.id,
+      company: req.company._id,
+    }).select('+xmlFirmado number sriStatus claveAcceso numeroAutorizacion sriMessages sentToSRIAt authorizedAt totalRetenido sustento');
+
+    if (!retention) return res.status(404).json({ message: 'Retención no encontrada' });
+
+    res.json({
+      number: retention.number,
+      sriStatus: retention.sriStatus,
+      claveAcceso: retention.claveAcceso || null,
+      numeroAutorizacion: retention.numeroAutorizacion || null,
+      sentToSRIAt: retention.sentToSRIAt || null,
+      authorizedAt: retention.authorizedAt || null,
+      hasXml: !!retention.xmlFirmado,
+      isAuthorized: retention.sriStatus === 'authorized',
+      sriMessages: retention.sriMessages || [],
+      totalRetenido: retention.totalRetenido,
+      sustento: retention.sustento,
+      canRetry: isStaleSent(retention) || retention.sriStatus === 'error' || retention.sriStatus === 'returned',
+    });
+  } catch (error) { next(error); }
+};
+
+// ─── GET /api/facturas/retencion/:id/xml ────────────
+exports.downloadRetentionXml = async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'ID inválido' });
+    }
+    const retention = await Retention.findOne({
+      _id: req.params.id,
+      company: req.company._id,
+    }).select('+xmlFirmado number claveAcceso');
+
+    if (!retention) return res.status(404).json({ message: 'Retención no encontrada' });
+    if (!retention.xmlFirmado) {
+      return res.status(400).json({ message: 'La retención no tiene XML generado' });
+    }
+    const filename = `${retention.claveAcceso || retention.number}.xml`;
+    const buffer = Buffer.from(retention.xmlFirmado, 'utf-8');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Length', buffer.length);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch (error) { next(error); }
 };

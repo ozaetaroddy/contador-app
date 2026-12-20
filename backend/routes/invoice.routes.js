@@ -1,54 +1,116 @@
 const express = require('express');
 const router = express.Router();
 const Joi = require('joi');
+const mongoose = require('mongoose');
+const rateLimit = require('express-rate-limit');
+
 const { protect } = require('../middleware/auth.middleware');
 const { requireCompany } = require('../middleware/company.middleware');
+const { requireCompanyRole } = require('../middleware/admin.middleware');
+
 const Invoice = require('../models/Invoice');
 const Sequence = require('../models/Sequence');
 const Product = require('../models/Product');
 const StockMovement = require('../models/StockMovement');
+const Contact = require('../models/Contact');
+
+// ─── Logger ──────────────────────────────────────────
+const log = (level, msg) => {
+  const prefix = { info: '📘', warn: '⚠️', error: '❌' }[level] || '•';
+  console[level === 'error' ? 'error' : 'log'](`${prefix} [invoice.routes] ${msg}`);
+};
+const shortId = (id) => String(id || '').slice(-6);
+
+// ─── Rate limit ──────────────────────────────────────
+const createLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 200,
+  keyGenerator: (req) => req.user?._id?.toString() || req.ip,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Demasiadas creaciones de facturas. Espera 1 hora.', code: 'RATE_LIMIT_CREATE' },
+});
+
+// ─── Middlewares ────────────────────────────────────
+const validateId = (paramName = 'id') => (req, res, next) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params[paramName])) {
+    return res.status(400).json({
+      message: `El ID "${req.params[paramName]}" no es válido`,
+      code: 'INVALID_ID',
+    });
+  }
+  next();
+};
+
+const audit = (action) => (req, res, next) => {
+  log('info', `[${shortId(req.company._id)}] ${action} por ${req.user.email}`);
+  next();
+};
 
 router.use(protect);
 router.use(requireCompany);
 
+// ─── Schemas Joi ────────────────────────────────────
+// 🔧 FIX 11: SIN sriStatus, claveAcceso, numeroAutorizacion, xmlFirmado, status
+//            Esos campos SOLO se modifican desde los endpoints de emisión SRI.
 const itemSchema = Joi.object({
   product: Joi.string().allow(null, '').optional(),
-  productCode: Joi.string().allow('').optional(),
-  description: Joi.string().required(),
-  unit: Joi.string().allow('').optional(),
+  productCode: Joi.string().allow('').max(50).optional(),
+  description: Joi.string().min(1).max(300).required(),
+  unit: Joi.string().allow('').max(20).optional(),
   quantity: Joi.number().min(0.0001).required(),
   unitPrice: Joi.number().min(0).required(),
   discount: Joi.number().min(0).default(0),
-  taxRate: Joi.number().min(0).default(15),
+  taxRate: Joi.number().min(0).max(100).default(15),
 });
 
-const invoiceSchema = Joi.object({
+const createSchema = Joi.object({
   type: Joi.string().valid('purchase', 'sale').required(),
   number: Joi.string().allow('').max(30).optional(),
   date: Joi.date().required(),
   dueDate: Joi.date().allow(null).optional(),
   contact: Joi.string().required(),
-  items: Joi.array().items(itemSchema).min(1).required(),
+  items: Joi.array().items(itemSchema).min(1).max(200).required(),
   paymentMethod: Joi.string().valid('cash', 'transfer', 'card', 'credit', 'check', 'other').optional(),
-  paymentTerms: Joi.number().min(0).optional(),
-  paidAmount: Joi.number().min(0).optional(),
-  notes: Joi.string().allow('').optional(),
-  status: Joi.string().valid('draft', 'sent', 'paid', 'overdue', 'cancelled', 'authorized', 'returned').optional(),
-  claveAcceso: Joi.string().optional(),
-  numeroAutorizacion: Joi.string().optional(),
-  xmlFirmado: Joi.string().optional(),
-  sriStatus: Joi.string().valid('pending', 'authorized', 'returned', 'error').optional(),
+  paymentTerms: Joi.number().min(0).max(365).optional(),
+  notes: Joi.string().allow('').max(2000).optional(),
+  internalNotes: Joi.string().allow('').max(2000).optional(),
+  tags: Joi.array().items(Joi.string().max(50)).optional(),
+  deliveryDate: Joi.date().optional(),
+  shippingAddress: Joi.string().allow('').max(500).optional(),
 });
 
+const updateSchema = Joi.object({
+  date: Joi.date().optional(),
+  dueDate: Joi.date().allow(null).optional(),
+  items: Joi.array().items(itemSchema).min(1).max(200).optional(),
+  paymentMethod: Joi.string().valid('cash', 'transfer', 'card', 'credit', 'check', 'other').optional(),
+  paymentTerms: Joi.number().min(0).max(365).optional(),
+  notes: Joi.string().allow('').max(2000).optional(),
+  internalNotes: Joi.string().allow('').max(2000).optional(),
+  tags: Joi.array().items(Joi.string().max(50)).optional(),
+  deliveryDate: Joi.date().optional(),
+  shippingAddress: Joi.string().allow('').max(500).optional(),
+}).min(1);
+
+const paymentSchema = Joi.object({
+  amount: Joi.number().min(0.01).required(),
+  method: Joi.string().valid('cash', 'transfer', 'card', 'credit', 'check', 'other').default('cash'),
+  reference: Joi.string().allow('').max(100).optional(),
+  notes: Joi.string().allow('').max(500).optional(),
+  date: Joi.date().optional(),
+});
+
+// ─── Helpers ────────────────────────────────────────
+// Cálculo de totales (defensa en profundidad; el modelo también recalcula)
 const calculateTotals = (items) => {
-  let subtotal = 0, taxTotal = 0, discountTotal = 0;
-  items.forEach((item) => {
-    const line = item.quantity * item.unitPrice;
-    const disc = item.discount || 0;
-    const base = line - disc;
+  let subtotal = 0, discountTotal = 0, taxTotal = 0;
+  items.forEach((it) => {
+    const line = Number(it.quantity) * Number(it.unitPrice);
+    const disc = Number(it.discount || 0);
     subtotal += line;
     discountTotal += disc;
-    taxTotal += base * ((item.taxRate || 0) / 100);
+    taxTotal += (line - disc) * (Number(it.taxRate || 0) / 100);
   });
   return {
     subtotal: Number(subtotal.toFixed(2)),
@@ -58,206 +120,835 @@ const calculateTotals = (items) => {
   };
 };
 
-const generateInvoiceNumber = async (company, type) => {
-  const documentType = type === 'sale' ? 'FACTURA' : 'COMPRA';
-  const seq = await Sequence.findOneAndUpdate(
-    { company: company._id, documentType },
-    { $inc: { value: 1 } },
-    { new: true, upsert: true, setDefaultsOnInsert: true }
-  );
-  const estab = company.establecimiento || '001';
-  const pe = company.puntoEmision || '001';
-  return `${estab}-${pe}-${seq.value.toString().padStart(9, '0')}`;
+const validateItemsCoherence = (items) => {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const line = Number(it.quantity) * Number(it.unitPrice);
+    if ((it.discount || 0) > line + 0.01) {
+      throw new Error(
+        `Descuento ($${it.discount}) en "${it.description}" excede el valor de la línea ($${line.toFixed(2)})`
+      );
+    }
+  }
 };
 
-// ─── Aplicar cambios de stock según tipo ────
-const applyStockChange = async (invoice, items, companyId, userId, reverse = false) => {
+// 🔧 FIX 1: usar Sequence.nextFor() + format()
+const generateInvoiceNumber = async (company, type) => {
+  const documentType = type === 'sale' ? 'FACTURA' : 'COMPRA';
+  const seq = await Sequence.nextFor(company, documentType, {
+    // userId se agrega en el llamador si lo tienes
+  });
+  return seq.format();
+};
+
+// 🔧 FIX 8: validar contacto
+const validateContact = async (contactId, type, companyId) => {
+  if (!mongoose.Types.ObjectId.isValid(contactId)) {
+    throw new Error('ID de contacto inválido');
+  }
+  const contact = await Contact.findOne({
+    _id: contactId,
+    company: companyId,
+    deletedAt: null,
+  });
+  if (!contact) throw new Error('Contacto no encontrado');
+  if (contact.active === false) throw new Error('El contacto está desactivado');
+  if (type === 'sale' && !['client', 'both'].includes(contact.type)) {
+    throw new Error(`El contacto "${contact.name}" no es un cliente válido para una venta`);
+  }
+  if (type === 'purchase' && !['supplier', 'both'].includes(contact.type)) {
+    throw new Error(`El contacto "${contact.name}" no es un proveedor válido para una compra`);
+  }
+  return contact;
+};
+
+// Procesar items (auto-crear productos por código si no vienen con _id)
+const processItems = async (items, companyId) => {
+  const processed = [];
+  for (const item of items) {
+    let productId = item.product || null;
+
+    if (productId) {
+      if (!mongoose.Types.ObjectId.isValid(productId)) {
+        throw new Error(`ID de producto inválido: ${productId}`);
+      }
+      const exists = await Product.exists({
+        _id: productId,
+        company: companyId,
+        deletedAt: null,
+      });
+      if (!exists) throw new Error(`Producto no encontrado: ${productId}`);
+    } else if (item.productCode && item.productCode.trim()) {
+      let prod = await Product.findOne({
+        company: companyId,
+        code: item.productCode.trim(),
+        deletedAt: null,
+      });
+      if (!prod) {
+        prod = await Product.create({
+          company: companyId,
+          code: item.productCode.trim(),
+          name: item.description,
+          price: Number(item.unitPrice),
+          unitCost: Number(item.unitPrice),
+          avgCost: Number(item.unitPrice),
+          taxRate: Number(item.taxRate) || 15,
+          unit: item.unit || 'Unidad',
+          type: 'product',
+          trackStock: true,
+          stock: 0,
+        });
+        log('info', `Producto auto-creado desde factura: ${prod.code} - ${prod.name}`);
+      }
+      productId = prod._id;
+    }
+
+    processed.push({
+      product: productId || undefined,
+      productCode: item.productCode || undefined,
+      description: item.description,
+      unit: item.unit || 'Unidad',
+      quantity: Number(item.quantity),
+      unitPrice: Number(item.unitPrice),
+      discount: Number(item.discount) || 0,
+      taxRate: Number(item.taxRate),
+    });
+  }
+  return processed;
+};
+
+// 🔧 FIX 2: aplicar stock con StockMovement.recordIn/recordOut y reference.kind correcto
+const applyStock = async ({ invoice, items, companyId, userId }) => {
+  const isSale = invoice.type === 'sale';
+  const refKind = isSale ? 'invoice_sale' : 'invoice_purchase';
+  const refBase = {
+    kind: refKind,
+    id: invoice._id,
+    label: invoice.number,
+    date: invoice.date,
+  };
+
   for (const item of items) {
     if (!item.product) continue;
-    const product = await Product.findById(item.product);
+
+    const product = await Product.findOne({
+      _id: item.product,
+      company: companyId,
+      deletedAt: null,
+    });
     if (!product || !product.trackStock) continue;
 
     const qty = Number(item.quantity);
     const before = product.stock;
 
-    let delta = 0;
-    if (invoice.type === 'purchase') delta = +qty;
-    else if (invoice.type === 'sale') delta = -qty;
-    if (reverse) delta = -delta;
+    // 🔧 FIX 7: validar stock suficiente en ventas
+    if (isSale && before < qty - 0.0001) {
+      throw new Error(
+        `Stock insuficiente para "${product.name}": disponible ${before}, solicitado ${qty}`
+      );
+    }
 
-    product.stock = before + delta;
+    // signedDelta: sale → negativo, purchase → positivo
+    const signedDelta = isSale ? -qty : qty;
+    product.stock = before + signedDelta;
 
-    // Para compras, actualizar costo promedio ponderado
-    if (invoice.type === 'purchase' && !reverse && item.unitPrice) {
-      const totalValue = (product.avgCost * before) + (item.unitPrice * qty);
-      const newAvg = product.stock > 0 ? totalValue / product.stock : item.unitPrice;
+    // Actualizar avgCost con costo promedio ponderado en compras
+    if (!isSale && item.unitPrice) {
+      const totalValue = (product.avgCost || 0) * before + Number(item.unitPrice) * qty;
+      const newAvg = product.stock > 0 ? totalValue / product.stock : Number(item.unitPrice);
       product.avgCost = Number(newAvg.toFixed(4));
-      product.unitCost = item.unitPrice;
+      product.unitCost = Number(item.unitPrice);
     }
 
     await product.save();
 
-    await StockMovement.create({
+    // Registrar movimiento
+    const basePayload = {
       company: companyId,
-      product: product._id,
-      type: delta >= 0 ? 'in' : 'out',
-      quantity: Math.abs(delta),
+      product,
+      quantity: Math.abs(signedDelta),
       before,
-      after: product.stock,
-      unitCost: item.unitPrice,
-      reason: `${invoice.type === 'sale' ? 'Venta' : 'Compra'} ${invoice.number}`,
-      reference: { kind: 'invoice', id: invoice._id, label: invoice.number },
-      createdBy: userId,
-    });
+      unitCost: Number(item.unitPrice) || product.avgCost || 0,
+      reason: `${isSale ? 'Venta' : 'Compra'} ${invoice.number}`,
+      reference: refBase,
+      warehouse: product.location || 'MATRIZ',
+      userId,
+    };
+
+    if (signedDelta >= 0) {
+      await StockMovement.recordIn(basePayload);
+    } else {
+      await StockMovement.recordOut(basePayload);
+    }
+
+    // Actualizar stats del producto
+    if (isSale) {
+      product.recordSale(qty, qty * Number(item.unitPrice));
+    } else {
+      product.recordPurchase(qty, qty * Number(item.unitPrice));
+    }
+    await product.save();
   }
 };
 
-// ─── Crear ──────────────────────────────────
-router.post('/', async (req, res, next) => {
-  try {
-    const { error } = invoiceSchema.validate(req.body);
-    if (error) return res.status(400).json({ message: error.details[0].message });
+// Reversar stock (para DELETE o cancel)
+const reverseStock = async ({ invoice, items, companyId, userId }) => {
+  const isSale = invoice.type === 'sale';
+  const refKind = isSale ? 'invoice_sale' : 'invoice_purchase';
+  const refBase = {
+    kind: refKind,
+    id: invoice._id,
+    label: invoice.number,
+    date: invoice.date,
+  };
 
-    const totals = calculateTotals(req.body.items);
+  for (const item of items) {
+    if (!item.product) continue;
 
-    let number = (req.body.number || '').trim();
-    if (!number) number = await generateInvoiceNumber(req.company, req.body.type);
+    const product = await Product.findOne({
+      _id: item.product,
+      company: companyId,
+      deletedAt: null,
+    });
+    if (!product || !product.trackStock) continue;
 
-    const dup = await Invoice.findOne({ company: req.company._id, number });
-    if (dup) return res.status(400).json({ message: `Ya existe una factura con el número ${number}` });
+    const qty = Number(item.quantity);
+    const before = product.stock;
 
-    // Auto-crear productos si vienen sin _id pero con productCode
-    const processedItems = [];
-    for (const item of req.body.items) {
-      let productId = item.product || null;
-      if (!productId && item.productCode) {
-        let prod = await Product.findOne({ company: req.company._id, code: item.productCode });
-        if (!prod) {
-          prod = await Product.create({
-            company: req.company._id,
-            code: item.productCode,
-            name: item.description,
-            price: item.unitPrice,
-            unitCost: item.unitPrice,
-            avgCost: item.unitPrice,
-            taxRate: item.taxRate,
-            unit: item.unit || 'Unidad',
-            type: 'product',
-            trackStock: true,
-            stock: 0,
-          });
-        }
-        productId = prod._id;
-      }
-      processedItems.push({ ...item, product: productId || undefined });
+    // Reversal: sale → +qty, purchase → -qty
+    const signedDelta = isSale ? qty : -qty;
+
+    // Si intentas reversar una compra pero ya no hay stock, avisa
+    if (signedDelta < 0 && before < qty - 0.0001) {
+      log(
+        'warn',
+        `Reversando compra ${invoice.number} con stock insuficiente en "${product.name}" (stock: ${before}, requiere: ${qty})`
+      );
+      // No bloqueamos: se permite para trazabilidad contable
     }
 
-    const invoice = await Invoice.create({
-      ...req.body,
-      items: processedItems,
-      number,
-      company: req.company._id,
-      subtotal: totals.subtotal,
-      discountTotal: totals.discountTotal,
-      taxTotal: totals.taxTotal,
-      total: totals.total,
+    product.stock = before + signedDelta;
+    await product.save();
+
+    const basePayload = {
+      company: companyId,
+      product,
+      quantity: qty,
+      before,
+      unitCost: Number(item.unitPrice) || product.avgCost || 0,
+      reason: `Reversión ${isSale ? 'venta' : 'compra'} ${invoice.number}`,
+      reference: refBase,
+      warehouse: product.location || 'MATRIZ',
+      userId,
+    };
+
+    if (signedDelta >= 0) {
+      await StockMovement.recordIn(basePayload);
+    } else {
+      await StockMovement.recordOut(basePayload);
+    }
+  }
+};
+
+// Aplicar delta entre 2 versiones de items (para PUT)
+const applyStockDelta = async ({ invoice, oldItems, newItems, companyId, userId }) => {
+  const sumByProduct = (items) => {
+    const map = new Map();
+    (items || []).forEach((it) => {
+      if (!it.product) return;
+      const key = it.product.toString();
+      map.set(key, (map.get(key) || 0) + Number(it.quantity));
     });
+    return map;
+  };
 
-    // Aplicar cambios de stock
-    await applyStockChange(invoice, processedItems, req.company._id, req.user._id);
+  const oldMap = sumByProduct(oldItems);
+  const newMap = sumByProduct(newItems);
+  const allKeys = new Set([...oldMap.keys(), ...newMap.keys()]);
 
-    // Asiento contable automático
+  const isSale = invoice.type === 'sale';
+  const refKind = isSale ? 'invoice_sale' : 'invoice_purchase';
+  const refBase = {
+    kind: refKind,
+    id: invoice._id,
+    label: invoice.number,
+    date: invoice.date,
+  };
+
+  for (const key of allKeys) {
+    const oldQty = oldMap.get(key) || 0;
+    const newQty = newMap.get(key) || 0;
+    const delta = newQty - oldQty; // > 0 = más cantidad
+    if (Math.abs(delta) < 0.0001) continue;
+
+    const product = await Product.findOne({
+      _id: key,
+      company: companyId,
+      deletedAt: null,
+    });
+    if (!product || !product.trackStock) continue;
+
+    // sale: más cantidad → menos stock (signedDelta < 0)
+    // purchase: más cantidad → más stock (signedDelta > 0)
+    const signedDelta = isSale ? -delta : delta;
+
+    if (signedDelta < 0 && product.stock < Math.abs(signedDelta) - 0.0001) {
+      throw new Error(
+        `Stock insuficiente para ajustar "${product.name}": disponible ${product.stock}, requiere ${Math.abs(signedDelta)}`
+      );
+    }
+
+    const before = product.stock;
+    product.stock = before + signedDelta;
+    await product.save();
+
+    const newItem = (newItems || []).find((it) => it.product?.toString() === key);
+    const unitCost = Number(newItem?.unitPrice) || product.avgCost || 0;
+
+    const basePayload = {
+      company: companyId,
+      product,
+      quantity: Math.abs(signedDelta),
+      before,
+      unitCost,
+      reason: `Ajuste ${isSale ? 'venta' : 'compra'} ${invoice.number}`,
+      reference: refBase,
+      warehouse: product.location || 'MATRIZ',
+      userId,
+    };
+
+    if (signedDelta >= 0) {
+      await StockMovement.recordIn(basePayload);
+    } else {
+      await StockMovement.recordOut(basePayload);
+    }
+  }
+};
+
+// ═══════════════════════════════════════════════════
+// POST / — Crear factura
+// ═══════════════════════════════════════════════════
+router.post(
+  '/',
+  requireCompanyRole('admin', 'accountant'),
+  createLimiter,
+  audit('Crear factura'),
+  async (req, res, next) => {
     try {
-      const { createSaleEntry, createPurchaseEntry } = require('../services/accounting.service');
-      if (invoice.type === 'sale') await createSaleEntry(invoice, req.company._id);
-      else await createPurchaseEntry(invoice, req.company._id);
-    } catch (e) { console.warn('Asiento automático omitido:', e.message); }
+      const { error, value } = createSchema.validate(req.body, { abortEarly: false });
+      if (error) {
+        return res.status(400).json({
+          message: error.details.map((d) => d.message).join(' | '),
+        });
+      }
 
-    res.status(201).json(invoice);
-  } catch (error) { next(error); }
-});
+      validateItemsCoherence(value.items);
 
-// ─── Listar ─────────────────────────────────
+      // 🔧 FIX 8: validar contacto
+      const contact = await validateContact(value.contact, value.type, req.company._id);
+
+      // 🔧 FIX 15: validar fechas
+      if (value.dueDate && new Date(value.dueDate) < new Date(value.date)) {
+        return res.status(400).json({
+          message: 'La fecha de vencimiento no puede ser anterior a la fecha de emisión',
+        });
+      }
+
+      // Procesar items (auto-crear productos)
+      const processedItems = await processItems(value.items, req.company._id);
+
+      // Calcular totales
+      const totals = calculateTotals(processedItems);
+
+      // Número
+      let number = (value.number || '').trim();
+      if (!number) {
+        number = await generateInvoiceNumber(req.company, value.type);
+      } else {
+        const dup = await Invoice.findOne({ company: req.company._id, number });
+        if (dup) {
+          return res.status(400).json({
+            message: `Ya existe una factura con el número ${number}`,
+            code: 'DUPLICATE_NUMBER',
+          });
+        }
+      }
+
+      // Snapshots
+      const buyerSnapshot = {
+        name: contact.name,
+        tradeName: contact.tradeName,
+        taxId: contact.taxId,
+        taxType: contact.taxType,
+        email: contact.email,
+        address: contact.address,
+        phone: contact.phone,
+      };
+      const companySnapshot = {
+        ruc: req.company.ruc,
+        razonSocial: req.company.razonSocial,
+        nombreComercial: req.company.nombreComercial,
+        dirMatriz: req.company.dirMatriz,
+        establecimiento: req.company.establecimiento,
+        puntoEmision: req.company.puntoEmision,
+        obligadoContabilidad: req.company.obligadoContabilidad,
+        regimen: req.company.regimen,
+      };
+
+      // 🔧 FIX 3: whitelist explícita (NO spread de req.body)
+      const invoice = await Invoice.create({
+        company: req.company._id,
+        type: value.type,
+        number,
+        date: value.date,
+        dueDate: value.dueDate,
+        contact: value.contact,
+        items: processedItems,
+        subtotal: totals.subtotal,
+        discountTotal: totals.discountTotal,
+        taxTotal: totals.taxTotal,
+        total: totals.total,
+        paymentMethod: value.paymentMethod || 'cash',
+        paymentTerms: value.paymentTerms || 0,
+        notes: value.notes,
+        internalNotes: value.internalNotes,
+        tags: value.tags,
+        deliveryDate: value.deliveryDate,
+        shippingAddress: value.shippingAddress,
+        buyerSnapshot,
+        companySnapshot,
+        sriStatus: 'pending',
+        status: 'draft',
+        createdBy: req.user._id,
+      });
+
+      // Aplicar stock (best-effort con rollback si falla)
+      try {
+        await applyStock({
+          invoice,
+          items: processedItems,
+          companyId: req.company._id,
+          userId: req.user._id,
+        });
+      } catch (stockErr) {
+        await invoice.deleteOne().catch(() => {});
+        return res.status(400).json({ message: stockErr.message, code: 'STOCK_ERROR' });
+      }
+
+      // Asiento contable automático (silencioso si falla)
+      try {
+        const accounting = require('../services/accounting.service');
+        if (value.type === 'sale' && accounting.createSaleEntry) {
+          await accounting.createSaleEntry(invoice, req.company._id);
+        } else if (value.type === 'purchase' && accounting.createPurchaseEntry) {
+          await accounting.createPurchaseEntry(invoice, req.company._id);
+        }
+      } catch (e) {
+        log('warn', `Asiento automático omitido para ${invoice.number}: ${e.message}`);
+      }
+
+      const populated = await Invoice.findById(invoice._id).populate(
+        'contact',
+        'name tradeName taxId taxType'
+      );
+
+      log('info', `Factura creada: ${number} (${value.type}) · $${totals.total}`);
+      res.status(201).json(populated);
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(400).json({ message: 'Ya existe una factura con ese número' });
+      }
+      if (
+        error.message?.includes('no encontrado') ||
+        error.message?.includes('no es un') ||
+        error.message?.includes('desactivado') ||
+        error.message?.includes('excede') ||
+        error.message?.includes('inválido')
+      ) {
+        return res.status(400).json({ message: error.message });
+      }
+      next(error);
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════
+// GET / — Listar con filtros
+// ═══════════════════════════════════════════════════
 router.get('/', async (req, res, next) => {
   try {
-    const { type, status, from, to, contact, page = 1, limit = 20 } = req.query;
+    const {
+      type, status, sriStatus, from, to, contact,
+      includeDeleted, page = 1, limit = 20,
+    } = req.query;
+
     const filter = { company: req.company._id };
+    // 🔧 FIX 9: excluir eliminados por defecto
+    if (includeDeleted !== 'true') filter.deletedAt = null;
     if (type) filter.type = type;
     if (status) filter.status = status;
+    if (sriStatus) filter.sriStatus = sriStatus;
     if (contact) filter.contact = contact;
     if (from || to) {
       filter.date = {};
       if (from) filter.date.$gte = new Date(from);
       if (to) filter.date.$lte = new Date(to);
     }
-    const invoices = await Invoice.find(filter)
-      .populate('contact', 'name type taxId')
-      .sort({ date: -1, createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
-    const total = await Invoice.countDocuments(filter);
-    res.json({ data: invoices, total, page: parseInt(page), limit: parseInt(limit) });
-  } catch (error) { next(error); }
-});
 
-// ─── Obtener ────────────────────────────────
-router.get('/:id', async (req, res, next) => {
-  try {
-    const inv = await Invoice.findOne({ _id: req.params.id, company: req.company._id }).populate('contact');
-    if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
-    res.json(inv);
-  } catch (error) { next(error); }
-});
+    const pageNum = Math.max(1, parseInt(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
 
-// ─── Actualizar ─────────────────────────────
-router.put('/:id', async (req, res, next) => {
-  try {
-    const inv = await Invoice.findOne({ _id: req.params.id, company: req.company._id });
-    if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
+    const [invoices, total] = await Promise.all([
+      Invoice.find(filter)
+        .populate('contact', 'name tradeName taxId type')
+        .sort({ date: -1, createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum),
+      Invoice.countDocuments(filter),
+    ]);
 
-    const { error } = invoiceSchema.validate(req.body);
-    if (error) return res.status(400).json({ message: error.details[0].message });
-
-    // Revertir stock anterior
-    await applyStockChange(inv, inv.items, req.company._id, req.user._id, true);
-
-    const totals = calculateTotals(req.body.items);
-
-    let number = (req.body.number || '').trim() || inv.number;
-    if (number !== inv.number) {
-      const dup = await Invoice.findOne({ company: req.company._id, number, _id: { $ne: inv._id } });
-      if (dup) return res.status(400).json({ message: `Ya existe otra factura con el número ${number}` });
-    }
-
-    Object.assign(inv, {
-      ...req.body,
-      number,
-      subtotal: totals.subtotal,
-      discountTotal: totals.discountTotal,
-      taxTotal: totals.taxTotal,
-      total: totals.total,
+    res.json({
+      data: invoices,
+      total,
+      page: pageNum,
+      limit: limitNum,
+      pages: Math.ceil(total / limitNum),
     });
-    await inv.save();
+  } catch (error) { next(error); }
+});
 
-    // Aplicar stock nuevo
-    await applyStockChange(inv, inv.items, req.company._id, req.user._id);
-
+// ═══════════════════════════════════════════════════
+// GET /:id — Obtener una factura
+// ═══════════════════════════════════════════════════
+router.get('/:id', validateId(), async (req, res, next) => {
+  try {
+    const inv = await Invoice.findOne({
+      _id: req.params.id,
+      company: req.company._id,
+      deletedAt: null,
+    }).populate('contact');
+    if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
     res.json(inv);
   } catch (error) { next(error); }
 });
 
-// ─── Eliminar ───────────────────────────────
-router.delete('/:id', async (req, res, next) => {
-  try {
-    const inv = await Invoice.findOne({ _id: req.params.id, company: req.company._id });
-    if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
+// ═══════════════════════════════════════════════════
+// PUT /:id — Actualizar (solo borradores)
+// ═══════════════════════════════════════════════════
+router.put(
+  '/:id',
+  validateId(),
+  requireCompanyRole('admin', 'accountant'),
+  audit('Actualizar factura'),
+  async (req, res, next) => {
+    try {
+      const inv = await Invoice.findOne({
+        _id: req.params.id,
+        company: req.company._id,
+        deletedAt: null,
+      });
+      if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
 
-    // Revertir stock
-    await applyStockChange(inv, inv.items, req.company._id, req.user._id, true);
+      // 🔧 FIX 4 + 5: bloquear edición según estado
+      if (inv.sriStatus === 'authorized') {
+        return res.status(400).json({
+          message: 'No se puede editar una factura autorizada. Crea una nota de crédito.',
+          code: 'INVOICE_AUTHORIZED',
+        });
+      }
+      if (inv.sriStatus === 'sent') {
+        return res.status(400).json({
+          message: 'No se puede editar una factura enviada al SRI. Espera la respuesta.',
+          code: 'INVOICE_SENT',
+        });
+      }
+      if (inv.status === 'cancelled') {
+        return res.status(400).json({
+          message: 'No se puede editar una factura cancelada',
+          code: 'INVOICE_CANCELLED',
+        });
+      }
 
-    await inv.deleteOne();
-    res.json({ message: 'Factura eliminada y stock revertido' });
-  } catch (error) { next(error); }
-});
+      const { error, value } = updateSchema.validate(req.body, { abortEarly: false });
+      if (error) {
+        return res.status(400).json({
+          message: error.details.map((d) => d.message).join(' | '),
+        });
+      }
+
+      // 🔧 FIX 12: en compras, bloquear cambio de items (avgCost complejo de recalcular)
+      if (value.items && inv.type === 'purchase') {
+        return res.status(400).json({
+          message: 'No se pueden modificar los ítems de una compra. Elimínala y créala de nuevo.',
+          code: 'PURCHASE_ITEMS_LOCKED',
+        });
+      }
+
+      // Validar items si vienen
+      let processedItems = null;
+      if (value.items) {
+        validateItemsCoherence(value.items);
+        processedItems = await processItems(value.items, req.company._id);
+      }
+
+      // Validar fechas
+      const newDate = value.date || inv.date;
+      const newDueDate = value.dueDate !== undefined ? value.dueDate : inv.dueDate;
+      if (newDueDate && new Date(newDueDate) < new Date(newDate)) {
+        return res.status(400).json({
+          message: 'La fecha de vencimiento no puede ser anterior a la fecha de emisión',
+        });
+      }
+
+      // Whitelist
+      const allowedFields = [
+        'date', 'dueDate', 'paymentMethod', 'paymentTerms',
+        'notes', 'internalNotes', 'tags', 'deliveryDate', 'shippingAddress',
+      ];
+      allowedFields.forEach((f) => {
+        if (value[f] !== undefined) inv[f] = value[f];
+      });
+
+      if (processedItems) {
+        const oldItems = inv.items.map((it) => ({
+          product: it.product,
+          quantity: it.quantity,
+        }));
+        inv.items = processedItems;
+
+        // Recalcular totales
+        const totals = calculateTotals(processedItems);
+        inv.subtotal = totals.subtotal;
+        inv.discountTotal = totals.discountTotal;
+        inv.taxTotal = totals.taxTotal;
+        inv.total = totals.total;
+        inv.updatedBy = req.user._id;
+        await inv.save();
+
+        // Aplicar delta de stock
+        try {
+          await applyStockDelta({
+            invoice: inv,
+            oldItems,
+            newItems: processedItems,
+            companyId: req.company._id,
+            userId: req.user._id,
+          });
+        } catch (stockErr) {
+          return res.status(400).json({ message: stockErr.message, code: 'STOCK_ERROR' });
+        }
+      } else {
+        // Sin cambios de items: recalcular totales (por si acaso)
+        const totals = calculateTotals(inv.items);
+        inv.subtotal = totals.subtotal;
+        inv.discountTotal = totals.discountTotal;
+        inv.taxTotal = totals.taxTotal;
+        inv.total = totals.total;
+        inv.updatedBy = req.user._id;
+        await inv.save();
+      }
+
+      const populated = await Invoice.findById(inv._id).populate('contact');
+      log('info', `Factura actualizada: ${inv.number}`);
+      res.json(populated);
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(400).json({ message: 'Ya existe una factura con ese número' });
+      }
+      if (
+        error.message?.includes('no encontrado') ||
+        error.message?.includes('excede') ||
+        error.message?.includes('insuficiente') ||
+        error.message?.includes('inválido')
+      ) {
+        return res.status(400).json({ message: error.message });
+      }
+      next(error);
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════
+// POST /:id/payments — Registrar pago
+// ═══════════════════════════════════════════════════
+// 🔧 FIX 19: endpoint de pagos parciales
+router.post(
+  '/:id/payments',
+  validateId(),
+  requireCompanyRole('admin', 'accountant'),
+  audit('Registrar pago'),
+  async (req, res, next) => {
+    try {
+      const inv = await Invoice.findOne({
+        _id: req.params.id,
+        company: req.company._id,
+        deletedAt: null,
+      });
+      if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
+      if (inv.status === 'cancelled') {
+        return res.status(400).json({ message: 'No se puede registrar pago en factura cancelada' });
+      }
+
+      const { error, value } = paymentSchema.validate(req.body, { abortEarly: false });
+      if (error) {
+        return res.status(400).json({
+          message: error.details.map((d) => d.message).join(' | '),
+        });
+      }
+
+      const pending = inv.pendingAmount ? inv.pendingAmount() : Math.max(0, inv.total - inv.paidAmount);
+      if (pending <= 0) {
+        return res.status(400).json({
+          message: 'Esta factura ya está pagada en su totalidad',
+          code: 'ALREADY_PAID',
+        });
+      }
+      if (value.amount > pending + 0.01) {
+        return res.status(400).json({
+          message: `El monto ($${value.amount}) excede lo pendiente ($${pending.toFixed(2)})`,
+          code: 'PAYMENT_EXCEEDS_PENDING',
+        });
+      }
+
+      // Usar addPayment del modelo si existe
+      if (typeof inv.addPayment === 'function') {
+        try {
+          inv.addPayment(value.amount, value.method, value.reference, req.user._id);
+        } catch (err) {
+          return res.status(400).json({ message: err.message });
+        }
+      } else {
+        // Fallback si el modelo viejo no tiene addPayment
+        inv.paymentHistory = inv.paymentHistory || [];
+        inv.paymentHistory.push({
+          date: value.date || new Date(),
+          amount: value.amount,
+          method: value.method,
+          reference: value.reference,
+          notes: value.notes,
+          registeredBy: req.user._id,
+        });
+        inv.paidAmount = Number((inv.paidAmount + value.amount).toFixed(2));
+      }
+
+      inv.updatedBy = req.user._id;
+      await inv.save();
+
+      log('info', `Pago registrado en ${inv.number}: $${value.amount}`);
+      res.json({
+        message: 'Pago registrado',
+        invoice: {
+          _id: inv._id,
+          number: inv.number,
+          paidAmount: inv.paidAmount,
+          pendingAmount: typeof inv.pendingAmount === 'function'
+            ? inv.pendingAmount()
+            : Math.max(0, inv.total - inv.paidAmount),
+          status: inv.status,
+        },
+      });
+    } catch (error) { next(error); }
+  }
+);
+
+// ═══════════════════════════════════════════════════
+// POST /:id/cancel — Cancelar factura (soft delete)
+// ═══════════════════════════════════════════════════
+router.post(
+  '/:id/cancel',
+  validateId(),
+  requireCompanyRole('admin'),
+  audit('Cancelar factura'),
+  async (req, res, next) => {
+    try {
+      const inv = await Invoice.findOne({
+        _id: req.params.id,
+        company: req.company._id,
+        deletedAt: null,
+      });
+      if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
+
+      // Verificar con el método del modelo si existe
+      if (typeof inv.canBeCancelled === 'function') {
+        const check = inv.canBeCancelled();
+        if (!check.canCancel) {
+          return res.status(400).json({ message: check.reason, code: 'CANNOT_CANCEL' });
+        }
+      } else if (inv.sriStatus === 'authorized') {
+        return res.status(400).json({
+          message: 'No se puede cancelar una factura autorizada. Usa una nota de crédito.',
+          code: 'INVOICE_AUTHORIZED',
+        });
+      }
+
+      await reverseStock({
+        invoice: inv,
+        items: inv.items,
+        companyId: req.company._id,
+        userId: req.user._id,
+      });
+
+      inv.status = 'cancelled';
+      inv.deletedAt = new Date();
+      inv.deletedBy = req.user._id;
+      inv.updatedBy = req.user._id;
+      await inv.save();
+
+      log('warn', `Factura cancelada: ${inv.number}`);
+      res.json({ message: 'Factura cancelada', invoiceId: inv._id });
+    } catch (error) { next(error); }
+  }
+);
+
+// ═══════════════════════════════════════════════════
+// DELETE /:id — Eliminar factura (solo NO autorizadas)
+// ═══════════════════════════════════════════════════
+router.delete(
+  '/:id',
+  validateId(),
+  requireCompanyRole('admin'),
+  audit('Eliminar factura'),
+  async (req, res, next) => {
+    try {
+      const inv = await Invoice.findOne({
+        _id: req.params.id,
+        company: req.company._id,
+      });
+      if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
+
+      // 🔧 FIX 6: no permitir eliminar autorizadas/enviadas
+      if (inv.sriStatus === 'authorized') {
+        return res.status(400).json({
+          message: 'No se puede eliminar una factura autorizada por el SRI. Usa una nota de crédito.',
+          code: 'INVOICE_AUTHORIZED',
+        });
+      }
+      if (inv.sriStatus === 'sent') {
+        return res.status(400).json({
+          message: 'No se puede eliminar una factura enviada al SRI. Espera la respuesta.',
+          code: 'INVOICE_SENT',
+        });
+      }
+
+      await reverseStock({
+        invoice: inv,
+        items: inv.items,
+        companyId: req.company._id,
+        userId: req.user._id,
+      });
+
+      if ((inv.paymentHistory || []).length > 0) {
+        log(
+          'warn',
+          `Eliminando factura con ${inv.paymentHistory.length} pagos registrados: ${inv.number}`
+        );
+      }
+
+      await inv.deleteOne();
+      log('warn', `Factura eliminada: ${inv.number}`);
+      res.json({ message: 'Factura eliminada y stock revertido' });
+    } catch (error) { next(error); }
+  }
+);
 
 module.exports = router;

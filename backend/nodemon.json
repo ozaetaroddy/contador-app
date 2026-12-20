@@ -1,0 +1,17 @@
+{
+  "watch": ["*.js", "routes/", "models/", "services/", "controllers/", "middleware/", "config/"],
+  "ignore": [
+    "node_modules/",
+    "logs/",
+    "*.test.js",
+    "scripts/",
+    ".git/",
+    "tmp/"
+  ],
+  "ext": "js,json",
+  "delay": "300",
+  "env": {
+    "NODE_ENV": "development"
+  },
+  "verbose": false
+}
