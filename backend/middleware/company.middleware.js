@@ -52,7 +52,7 @@ const resolveCompanyRole = (userId, company) => {
   const uid = userId.toString();
   if (company.owner?.toString() === uid) return 'owner';
   const member = (company.members || []).find(
-    (m) => m.user?.toString() === uid
+    (m) => m.user?.toString() === uid && m.active !== false
   );
   return member?.role || null;
 };

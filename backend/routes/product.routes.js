@@ -10,6 +10,7 @@ const { requireCompanyRole } = require('../middleware/admin.middleware');
 
 const Product = require('../models/Product');
 const StockMovement = require('../models/StockMovement');
+const stockService = require('../services/stock.service');
 
 // ─── Logger ──────────────────────────────────────────
 const log = (level, msg) => {
@@ -97,6 +98,7 @@ const baseFields = {
   unit: Joi.string().valid(...UNITS),
   price: Joi.number().min(0),
   unitCost: Joi.number().min(0),
+  avgCost: Joi.number().min(0),
   taxRate: Joi.number().min(0).max(100),
   discount: Joi.number().min(0).max(100),
   // Inventario
@@ -444,28 +446,41 @@ router.post(
         });
       }
 
+      const initialStock = value.trackStock ? Math.max(0, Number(value.stock) || 0) : 0;
+      const initialWarehouse = stockService.DEFAULT_WAREHOUSE;
+      const initialWarehouseStocks = initialStock > 0
+        ? [{ warehouse: initialWarehouse, stock: initialStock }]
+        : [];
+
       const product = await Product.create({
         ...value,
         company: req.company._id,
         avgCost: initialAvgCost,
         lastCost: value.unitCost || 0,
+        warehouseStocks: initialWarehouseStocks,
         createdBy: req.user._id,
       });
 
-      // 🔧 FIX 2 + 26: registrar stock inicial con recordIn() siempre que haya stock (o sea producto con trackStock)
-      if (product.type === 'product' && product.trackStock) {
+      // Registrar movimiento inicial SOLO si hay stock inicial > 0
+      if (product.trackStock && initialStock > 0) {
         try {
-          const initialStock = Number(product.stock) || 0;
-          await StockMovement.recordIn({
+          await StockMovement.create({
             company: req.company._id,
-            product,
-            quantity: initialStock > 0 ? initialStock : 0.0001, // evita error de min: 0.0001
+            product: product._id,
+            productCode: product.code,
+            productName: product.name,
+            productUnit: product.unit,
+            unit: product.unit,
+            type: 'initial',
+            quantity: initialStock,
             before: 0,
+            after: initialStock,
+            delta: initialStock,
             unitCost: product.avgCost || product.unitCost || 0,
             reason: 'Stock inicial',
-            reference: { kind: 'initial', label: product.code, date: product.createdAt },
-            warehouse: product.location || 'MATRIZ',
-            userId: req.user._id,
+            reference: { kind: 'initial', id: product._id, label: product.code, date: product.createdAt },
+            warehouse: initialWarehouse,
+            createdBy: req.user._id,
           });
         } catch (movErr) {
           // Si falla el movimiento, revertir la creación del producto
@@ -684,46 +699,41 @@ router.post(
         return res.status(400).json({ message: 'La cantidad debe ser distinta de cero', code: 'ZERO_ADJUSTMENT' });
       }
 
+      let result;
+      try {
+        result = await stockService.moveStock({
+          companyId: req.company._id,
+          productId: req.params.id,
+          delta: qty,
+          type: 'adjustment',
+          warehouse: value.warehouse || stockService.DEFAULT_WAREHOUSE,
+          unitCost: 0,
+          reason: value.reason || (qty >= 0 ? 'Ajuste positivo' : 'Ajuste negativo'),
+          reference: { kind: 'stock_adjustment', label: `ADJ-${req.params.id}` },
+          userId: req.user._id,
+          skipUntracked: false,
+        });
+      } catch (movErr) {
+        if (movErr.message?.includes('no encontrado')) {
+          return res.status(404).json({ message: 'Producto no encontrado' });
+        }
+        if (movErr.message?.includes('no controla stock')) {
+          return res.status(400).json({ message: movErr.message, code: 'NO_TRACK_STOCK' });
+        }
+        return res.status(400).json({
+          message: movErr.message,
+          code: movErr.code || 'ADJUSTMENT_ERROR',
+        });
+      }
+
       const p = await Product.findOne({
         _id: req.params.id,
         company: req.company._id,
         deletedAt: null,
       });
       if (!p) return res.status(404).json({ message: 'Producto no encontrado' });
-      if (!p.trackStock) {
-        return res.status(400).json({
-          message: 'Este producto no controla stock',
-          code: 'NO_TRACK_STOCK',
-        });
-      }
 
-      const before = p.stock;
-      const after = before + qty;
-
-      // 🔧 FIX 3: usar recordAdjustment (valida stock negativo y denormaliza)
-      try {
-        await StockMovement.recordAdjustment({
-          company: req.company._id,
-          product: p,
-          quantity: qty, // puede ser negativo, recordAdjustment lo maneja
-          before,
-          unitCost: p.avgCost || p.unitCost || 0,
-          reason: value.reason || (qty >= 0 ? 'Ajuste positivo' : 'Ajuste negativo'),
-          warehouse: value.warehouse || p.location || 'MATRIZ',
-          userId: req.user._id,
-        });
-      } catch (movErr) {
-        return res.status(400).json({
-          message: movErr.message,
-          code: 'ADJUSTMENT_ERROR',
-        });
-      }
-
-      p.stock = after;
-      p.updatedBy = req.user._id;
-      await p.save();
-
-      log('info', `Ajuste de stock: ${p.code} ${before} → ${after} (${qty >= 0 ? '+' : ''}${qty})`);
+      log('info', `Ajuste de stock: ${p.code} ${result.before} → ${result.after} (${qty >= 0 ? '+' : ''}${qty})`);
       res.json(p);
     } catch (error) { next(error); }
   }
@@ -754,66 +764,40 @@ router.post(
         });
       }
 
+      let result;
+      try {
+        result = await stockService.transferStock({
+          companyId: req.company._id,
+          productId: req.params.id,
+          fromWarehouse: value.fromWarehouse,
+          toWarehouse: value.toWarehouse,
+          quantity: value.quantity,
+          reason: value.reason,
+          reference: {
+            kind: 'transfer',
+            label: `TRF-${value.fromWarehouse}-${value.toWarehouse}`,
+          },
+          userId: req.user._id,
+        });
+      } catch (trErr) {
+        if (trErr.message?.includes('no encontrado')) {
+          return res.status(404).json({ message: 'Producto no encontrado' });
+        }
+        if (trErr.message?.includes('no controla stock')) {
+          return res.status(400).json({ message: trErr.message, code: 'NO_TRACK_STOCK' });
+        }
+        return res.status(400).json({
+          message: trErr.message,
+          code: trErr.code || 'TRANSFER_ERROR',
+        });
+      }
+
       const p = await Product.findOne({
         _id: req.params.id,
         company: req.company._id,
         deletedAt: null,
       });
       if (!p) return res.status(404).json({ message: 'Producto no encontrado' });
-      if (!p.trackStock) {
-        return res.status(400).json({ message: 'Este producto no controla stock' });
-      }
-
-      // Verificar stock en bodega origen
-      const fromWarehouse = p.warehouseStocks?.find(
-        (w) => w.warehouse === value.fromWarehouse
-      );
-      const availableInOrigin = fromWarehouse?.stock || 0;
-      if (availableInOrigin < value.quantity - 0.0001) {
-        return res.status(400).json({
-          message: `Stock insuficiente en "${value.fromWarehouse}": disponible ${availableInOrigin}, requiere ${value.quantity}`,
-          code: 'INSUFFICIENT_WAREHOUSE_STOCK',
-        });
-      }
-
-      // Decrementar origen, incrementar destino
-      const beforeTotal = p.stock;
-
-      // Buscar o crear entrada en warehouseStocks
-      const idxFrom = p.warehouseStocks.findIndex((w) => w.warehouse === value.fromWarehouse);
-      const idxTo = p.warehouseStocks.findIndex((w) => w.warehouse === value.toWarehouse);
-
-      if (idxFrom >= 0) p.warehouseStocks[idxFrom].stock -= value.quantity;
-      if (idxTo >= 0) {
-        p.warehouseStocks[idxTo].stock += value.quantity;
-      } else {
-        p.warehouseStocks.push({ warehouse: value.toWarehouse, stock: value.quantity });
-      }
-
-      p.updatedBy = req.user._id;
-      await p.save();
-
-      // Registrar movimiento de transferencia (salida de origen)
-      await StockMovement.create({
-        company: req.company._id,
-        product: p._id,
-        productCode: p.code,
-        productName: p.name,
-        productUnit: p.unit,
-        unit: p.unit,
-        type: 'transfer',
-        quantity: value.quantity,
-        before: beforeTotal,
-        after: beforeTotal, // el stock total no cambia
-        delta: 0,
-        unitCost: p.avgCost || p.unitCost || 0,
-        totalCost: Number((value.quantity * (p.avgCost || 0)).toFixed(2)),
-        reason: value.reason || `Transferencia ${value.fromWarehouse} → ${value.toWarehouse}`,
-        reference: { kind: 'transfer', label: `TRF-${value.fromWarehouse}-${value.toWarehouse}` },
-        warehouse: value.fromWarehouse,
-        transferTo: { warehouse: value.toWarehouse },
-        createdBy: req.user._id,
-      });
 
       log('info', `Transferencia: ${p.code} ${value.quantity} ${p.unit} de ${value.fromWarehouse} a ${value.toWarehouse}`);
       res.json(p);

@@ -4,6 +4,12 @@ const { createSriClient, emitirFactura, emitirRetencion } = require('../services
 const Company = require('../models/Company');
 const Invoice = require('../models/Invoice');
 const Retention = require('../models/Retention');
+const {
+  buildTaxTotalsFromItems,
+  getIvaCodigoPorcentaje,
+  getPaymentMethodCode,
+  lineBase,
+} = require('../utils/sri-tax');
 
 // ─── Helpers ────────────────────────────────────────
 const log = (level, msg) => {
@@ -106,44 +112,47 @@ const facturaSchema = Joi.object({
 const buildFacturaPayloadFromInvoice = (invoice) => {
   const items = invoice.items || [];
   const detalles = items.map((it, i) => {
-    const line = Number(it.quantity) * Number(it.unitPrice);
-    const disc = Number(it.discount || 0);
-    const base = line - disc;
-    const taxVal = base * (Number(it.taxRate || 0) / 100);
+    const base = lineBase(it);
+    const taxRate = Number(it.taxRate ?? 0);
+    const taxVal = base * (taxRate / 100);
     return {
       codigoPrincipal: it.productCode || `ITEM${i + 1}`,
       descripcion: it.description,
       cantidad: Number(it.quantity),
       precioUnitario: Number(it.unitPrice),
-      descuento: disc,
+      descuento: Number(it.discount || 0),
       precioTotalSinImpuesto: Number(base.toFixed(2)),
       impuestos: [{
         codigo: '2',
-        codigoPorcentaje: '4',
-        tarifa: Number(it.taxRate || 0),
+        codigoPorcentaje: getIvaCodigoPorcentaje(taxRate, it.taxCode),
+        tarifa: taxRate,
         baseImponible: Number(base.toFixed(2)),
         valor: Number(taxVal.toFixed(2)),
       }],
     };
   });
 
-  const formaPago =
-    invoice.paymentMethod === 'transfer' ? '20' :
-    invoice.paymentMethod === 'card' ? '19' :
-    invoice.paymentMethod === 'credit' ? '20' : '01';
+  const totalConImpuestos = buildTaxTotalsFromItems(items).map(
+    ({ codigo, codigoPorcentaje, baseImponible, valor }) => ({
+      codigo,
+      codigoPorcentaje,
+      baseImponible,
+      valor,
+    })
+  );
+
+  const totalSinImpuestos = Number(
+    items.reduce((sum, it) => sum + lineBase(it), 0).toFixed(2)
+  );
+  const formaPago = getPaymentMethodCode(invoice.paymentMethod);
 
   return {
     fechaEmision: formatSRI(invoice.date),
     tipoIdentificacionComprador: invoice.contact?.taxType || '05',
     razonSocialComprador: invoice.contact?.name || 'CONSUMIDOR FINAL',
     identificacionComprador: invoice.contact?.taxId || '9999999999999',
-    totalSinImpuestos: Number((invoice.subtotal || 0).toFixed(2)),
-    totalConImpuestos: [{
-      codigo: '2',
-      codigoPorcentaje: '4',
-      baseImponible: Number((invoice.subtotal || 0).toFixed(2)),
-      valor: Number((invoice.taxTotal || 0).toFixed(2)),
-    }],
+    totalSinImpuestos,
+    totalConImpuestos,
     propina: 0,
     importeTotal: Number((invoice.total || 0).toFixed(2)),
     moneda: 'DOLAR',
@@ -356,18 +365,19 @@ exports.emitirRetencionSRI = async (req, res, next) => {
 
     if (!retention) return res.status(404).json({ message: 'Retención no encontrada' });
 
-    // 🔧 FIX 5: usar método del modelo (valida sustento, impuestos, total)
-    const canSend = retention.canBeSentToSRI();
-    if (!canSend.canSend) {
-      return res.status(400).json({ message: canSend.reason });
-    }
-
     // Idempotencia para 'sent' reciente
-    if (retention.sriStatus === 'sent' && !isStaleSent(retention)) {
+    const staleSent = isStaleSent(retention);
+    if (retention.sriStatus === 'sent' && !staleSent) {
       return res.status(409).json({
         message: 'La retención está en proceso de envío. Espera unos minutos.',
         sriStatus: retention.sriStatus,
       });
+    }
+
+    // Validar el resto de reglas del modelo (permite reintento si 'sent' está obsoleto)
+    const canSend = retention.canBeSentToSRI({ allowStaleSent: staleSent });
+    if (!canSend.canSend) {
+      return res.status(400).json({ message: canSend.reason });
     }
 
     // 🔧 FIX 4: fallback robusto del sujeto retenido

@@ -210,7 +210,7 @@ const retentionSchema = new mongoose.Schema(
     hasIvaRetention: { type: Boolean, default: false },
 
     // ─── Estado SRI ───────────────────────────────
-    claveAcceso: { type: String, trim: true, maxlength: 49, index: true, sparse: true },
+    claveAcceso: { type: String, trim: true, maxlength: 49 },
     numeroAutorizacion: { type: String, trim: true, maxlength: 49 },
     xmlFirmado: { type: String, select: false }, // ⚠️ select:false
     sriStatus: {
@@ -362,10 +362,12 @@ retentionSchema.methods.summary = function () {
   };
 };
 
-retentionSchema.methods.canBeSentToSRI = function () {
+retentionSchema.methods.canBeSentToSRI = function ({ allowStaleSent = false } = {}) {
   if (this.deletedAt) return { canSend: false, reason: 'La retención está eliminada' };
   if (this.sriStatus === 'authorized') return { canSend: false, reason: 'Ya está autorizada' };
-  if (this.sriStatus === 'sent') return { canSend: false, reason: 'Ya fue enviada, esperando respuesta' };
+  if (this.sriStatus === 'sent' && !allowStaleSent) {
+    return { canSend: false, reason: 'Ya fue enviada, esperando respuesta' };
+  }
   if (!this.sustento?.numero) {
     return { canSend: false, reason: 'La retención no tiene documento sustento' };
   }
@@ -443,7 +445,7 @@ retentionSchema.statics.summaryByCode = async function (companyId, from, to) {
     {
       $match: {
         company: new mongoose.Types.ObjectId(companyId),
-        status: { $ne: 'cancelled' },
+        sriStatus: { $ne: 'cancelled' },
         deletedAt: null,
         date: { $gte: new Date(from), $lte: new Date(to) },
       },

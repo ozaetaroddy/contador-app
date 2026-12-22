@@ -18,8 +18,8 @@ const TIPO_ID_TRANSPORTISTA = {
   '04': 'RUC',
   '05': 'Cédula',
   '06': 'Pasaporte',
+  '07': 'Consumidor Final',
   '08': 'Identificación del Exterior',
-  '09': 'Placa',
 };
 
 const SRI_STATUS = {
@@ -245,7 +245,7 @@ const remissionGuideSchema = new mongoose.Schema(
     },
 
     // ─── Estado SRI ───────────────────────────────
-    claveAcceso: { type: String, trim: true, maxlength: 49, index: true, sparse: true },
+    claveAcceso: { type: String, trim: true, maxlength: 49 },
     numeroAutorizacion: { type: String, trim: true, maxlength: 49 },
     xmlFirmado: { type: String, select: false }, // ⚠️ select:false
     sriStatus: {
@@ -407,6 +407,7 @@ remissionGuideSchema.methods.summary = function () {
 remissionGuideSchema.methods.canBeSentToSRI = function () {
   if (this.deletedAt) return { canSend: false, reason: 'La guía está eliminada' };
   if (this.sriStatus === 'authorized') return { canSend: false, reason: 'Ya está autorizada' };
+  if (this.sriStatus === 'cancelled') return { canSend: false, reason: 'La guía está cancelada' };
   if (this.sriStatus === 'sent') return { canSend: false, reason: 'Ya fue enviada, esperando respuesta' };
   if (!Array.isArray(this.items) || this.items.length === 0) {
     return { canSend: false, reason: 'La guía no tiene ítems' };
@@ -451,15 +452,28 @@ remissionGuideSchema.statics.MOTIVO_TRASLADO = MOTIVO_TRASLADO;
 remissionGuideSchema.statics.TIPO_ID_TRANSPORTISTA = TIPO_ID_TRANSPORTISTA;
 remissionGuideSchema.statics.SRI_STATUS = SRI_STATUS;
 
-remissionGuideSchema.statics.listForCompany = function (companyId, { from, to, contact, sriStatus, page = 1, limit = 20 } = {}) {
-  const filter = { company: companyId, deletedAt: null };
+remissionGuideSchema.statics.buildListFilter = function (
+  companyId,
+  { from, to, contact, sriStatus, invoice, includeDeleted = false } = {}
+) {
+  const filter = { company: companyId };
+  if (!includeDeleted) filter.deletedAt = null;
   if (contact) filter.contact = contact;
   if (sriStatus) filter.sriStatus = sriStatus;
+  if (invoice) filter['invoiceRef.invoice'] = invoice;
   if (from || to) {
     filter.date = {};
     if (from) filter.date.$gte = new Date(from);
     if (to) filter.date.$lte = new Date(to);
   }
+  return filter;
+};
+
+remissionGuideSchema.statics.listForCompany = function (
+  companyId,
+  { page = 1, limit = 20, ...options } = {}
+) {
+  const filter = this.buildListFilter(companyId, options);
   const pageNum = Math.max(1, parseInt(page) || 1);
   const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
   return this.find(filter)

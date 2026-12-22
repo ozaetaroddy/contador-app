@@ -716,10 +716,8 @@ router.post(
           createdBy: req.user._id,
         };
       }
-      entry.updatedBy = req.user._id;
-      await entry.save();
-
-      // Crear asiento de reversión
+      // Crear primero el asiento de reversión y luego persistir la anulación
+      // del original. Si falla el guardado del original, se elimina la reversión.
       const reversalNumber = await generateEntryNumber(req.company);
       const reversal = await JournalEntry.create({
         ...reversalData,
@@ -727,7 +725,13 @@ router.post(
       });
 
       entry.reversedBy = reversal._id;
-      await entry.save();
+      entry.updatedBy = req.user._id;
+      try {
+        await entry.save();
+      } catch (saveErr) {
+        await JournalEntry.deleteOne({ _id: reversal._id }).catch(() => {});
+        throw saveErr;
+      }
 
       log(
         'warn',

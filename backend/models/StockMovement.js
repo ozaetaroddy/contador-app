@@ -127,7 +127,6 @@ const stockMovementSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'StockMovement',
       default: null,
-      index: true,
     },
 
     // ─── Aprobación (flujo opcional) ──────────────
@@ -191,15 +190,15 @@ stockMovementSchema.pre('validate', function (next) {
     // En ajuste, `after` debe indicar la dirección
     this.delta = Number(this.after) - Number(this.before);
   } else if (this.type === 'transfer') {
-    // En transferencia, el producto sale de una bodega y entra a otra.
-    // Convención: `after = before - quantity` (sale de origen).
-    this.delta = -qty;
+    // En una transferencia el stock TOTAL del producto no cambia:
+    // sale de una bodega y entra a otra. delta = 0, before = after.
+    this.delta = 0;
     if (!this.transferTo?.warehouse) {
       return next(new Error('La transferencia requiere una bodega de destino'));
     }
   }
 
-  // 3. Validar coherencia before + delta = after (excepto transfer y adjustment)
+  // 3. Validar coherencia before + delta = after (excepto adjustment)
   const b = Number(this.before);
   const a = Number(this.after);
   if (this.type === 'in' || this.type === 'out' || this.type === 'initial') {
@@ -208,6 +207,13 @@ stockMovementSchema.pre('validate', function (next) {
         new Error(
           `Incoherencia: before (${b}) + delta (${this.delta}) ≠ after (${a})`
         )
+      );
+    }
+  }
+  if (this.type === 'transfer') {
+    if (Math.abs(a - b) > 0.0001) {
+      return next(
+        new Error(`Incoherencia en transferencia: el stock total antes (${b}) y después (${a}) debe ser igual`)
       );
     }
   }
@@ -470,62 +476,120 @@ stockMovementSchema.statics.movementsForDocument = function (companyId, kind, do
 /**
  * 🔧 Reversar un movimiento: crea el inverso y marca el original.
  */
-stockMovementSchema.statics.reverse = async function (movementId, { userId, reason }) {
+stockMovementSchema.statics.reverse = async function (movementId, { userId, reason } = {}) {
   const original = await this.findById(movementId);
   if (!original) throw new Error('Movimiento no encontrado');
 
   const check = original.canBeReversed();
   if (!check.canReverse) throw new Error(check.reason);
 
-  const inverseType =
-    original.type === 'in' ? 'out' :
-    original.type === 'out' ? 'in' :
-    'adjustment';
+  // Carga diferida para evitar dependencia circular modelo ↔ servicio
+  const stockService = require('../services/stock.service');
 
-  const inverseDelta = -original.delta;
-  const inverseBefore = original.after;
-  const inverseAfter = original.before;
+  let result = null;
+  let inverseMovement = null;
 
-  const inverse = await this.create({
-    company: original.company,
-    product: original.product,
-    productCode: original.productCode,
-    productName: original.productName,
-    productUnit: original.productUnit,
-    unit: original.unit,
-    type: inverseType,
-    quantity: Math.abs(original.quantity),
-    before: inverseBefore,
-    after: inverseAfter,
-    delta: inverseDelta,
-    unitCost: original.unitCost,
-    totalCost: original.totalCost,
-    reason: reason || `Reversión de movimiento ${original._id}`,
-    reference: {
-      kind: 'manual',
-      label: `REV-${original.reference?.label || original._id}`,
-    },
-    warehouse: original.warehouse,
-    reverses: original._id,
-    createdBy: userId,
-  });
-
-  // Marcar el original
-  original.isReversed = true;
-  original.reversedAt = new Date();
-  original.reversedBy = userId;
-  original.reverseReason = reason || 'Reversión de movimiento';
-  await original.save();
-
-  // Actualizar stock del producto
-  const Product = mongoose.model('Product');
-  const product = await Product.findById(original.product);
-  if (product) {
-    product.stock = inverseAfter;
-    await product.save();
+  if (original.type === 'transfer') {
+    if (!original.transferTo?.warehouse) {
+      throw new Error('La transferencia no tiene bodega de destino');
+    }
+    const tr = await stockService.transferStock({
+      companyId: original.company,
+      productId: original.product,
+      fromWarehouse: original.transferTo.warehouse,
+      toWarehouse: original.warehouse,
+      quantity: original.quantity,
+      reason: reason || `Reversión de movimiento ${original._id}`,
+      userId,
+      reference: {
+        kind: 'manual',
+        label: `REV-${original.reference?.label || original._id}`,
+      },
+    });
+    inverseMovement = tr.movement;
+  } else {
+    const inverseDelta = -Number(original.delta);
+    if (!inverseDelta) throw new Error('El movimiento no tiene delta que reversar');
+    const inverseType =
+      original.type === 'adjustment'
+        ? 'adjustment'
+        : inverseDelta > 0
+          ? 'in'
+          : 'out';
+    result = await stockService.moveStock({
+      companyId: original.company,
+      productId: original.product,
+      delta: inverseDelta,
+      type: inverseType,
+      reason: reason || `Reversión de movimiento ${original._id}`,
+      reference: {
+        kind: 'manual',
+        label: `REV-${original.reference?.label || original._id}`,
+      },
+      warehouse: original.warehouse,
+      userId,
+      unitCost: original.unitCost,
+    });
+    inverseMovement = result.movement;
   }
 
-  return { original, inverse };
+  // Marcar el inverso y el original de forma atómica/condicional
+  const marked = await this.updateOne(
+    { _id: original._id, isReversed: false, deletedAt: null },
+    {
+      $set: {
+        isReversed: true,
+        reversedAt: new Date(),
+        reversedBy: userId,
+        reverseReason: reason || 'Reversión de movimiento',
+      },
+    }
+  );
+  if (!marked.modifiedCount) {
+    // Otro proceso ya lo reversó: revertir el movimiento inverso recién creado
+    if (inverseMovement) {
+      await this.deleteOne({ _id: inverseMovement._id }).catch(() => {});
+      if (result) {
+        await stockService
+          .moveStock({
+            companyId: original.company,
+            productId: original.product,
+            delta: -Number(result.delta),
+            type: Number(result.delta) > 0 ? 'out' : 'in',
+            reason: `Rollback reversión ${original._id}`,
+            warehouse: original.warehouse,
+            userId,
+          })
+          .catch(() => {});
+      } else if (inverseMovement) {
+        await stockService
+          .transferStock({
+            companyId: original.company,
+            productId: original.product,
+            fromWarehouse: original.warehouse,
+            toWarehouse: original.transferTo.warehouse,
+            quantity: original.quantity,
+            reason: `Rollback reversión ${original._id}`,
+            userId,
+          })
+          .catch(() => {});
+      }
+    }
+    throw new Error('El movimiento ya fue reversado');
+  }
+
+  if (inverseMovement) {
+    inverseMovement.reverses = original._id;
+    inverseMovement.reference = {
+      ...(inverseMovement.reference?.toObject?.() || inverseMovement.reference || {}),
+      kind: 'manual',
+      label: `REV-${original.reference?.label || original._id}`,
+    };
+    await inverseMovement.save();
+  }
+
+  original.isReversed = true;
+  return { original, inverse: inverseMovement };
 };
 
 // ─── toJSON ──────────────────────────────────────────

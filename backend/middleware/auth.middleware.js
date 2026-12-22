@@ -18,11 +18,20 @@ const log = (level, msg) => {
   console[level === 'error' ? 'error' : 'log'](`${prefix} [auth] ${msg}`);
 };
 
-// IP real detrás de proxy (Render envía X-Forwarded-For)
+// IP real: Express la resuelve usando "trust proxy" (no confiar en XFF crudo)
 const getClientIp = (req) => {
-  const xf = req.headers['x-forwarded-for'];
-  if (typeof xf === 'string' && xf.length > 0) return xf.split(',')[0].trim();
-  return req.ip || req.connection?.remoteAddress || 'unknown';
+  const ip = req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
+  return String(ip).replace(/^::ffff:/, '');
+};
+
+// ¿El token fue emitido antes del último cambio de contraseña?
+// `iat` tiene precisión de segundos: comparamos contra floor(changedAt/1000),
+// permitiendo el token emitido en el mismo segundo del cambio.
+const isTokenOlderThanPasswordChange = (decoded, user) => {
+  if (!decoded?.iat || !user?.passwordChangedAt) return false;
+  const changedMs = new Date(user.passwordChangedAt).getTime();
+  if (!Number.isFinite(changedMs)) return false;
+  return decoded.iat < Math.floor(changedMs / 1000);
 };
 
 // ─── Extraer y validar el header Authorization ───────
@@ -104,8 +113,9 @@ const loadUser = async (userId) => {
     return { error: true, reason: 'invalid_id' };
   }
   // Excluir campos sensibles (aunque p12 está en Company, por si hay datos viejos)
-  const user = await User.findById(userId)
-    .select('-password -p12Encrypted -p12PasswordEncrypted');
+  // e incluir passwordChangedAt (select:false) para validar revocación de tokens.
+  const user = await User.findOne({ _id: userId, deletedAt: null })
+    .select('-password -p12Encrypted -p12PasswordEncrypted +passwordChangedAt');
   if (!user) return { error: true, reason: 'not_found' };
   return { user };
 };
@@ -172,6 +182,16 @@ const protect = async (req, res, next) => {
 
   const user = loaded.user;
 
+  // 4.1 Rechazar tokens emitidos antes del último cambio de contraseña
+  if (isTokenOlderThanPasswordChange(decoded, user)) {
+    const ip = getClientIp(req);
+    log('warn', `401 token revocado por cambio de contraseña → user=${user._id} ip=${ip}`);
+    return res.status(401).json({
+      message: 'Tu sesión expiró porque la contraseña cambió. Inicia sesión nuevamente.',
+      code: 'TOKEN_REVOKED',
+    });
+  }
+
   // 5. Rechazar cuentas desactivadas
   if (user.active === false) {
     const ip = getClientIp(req);
@@ -217,7 +237,12 @@ const optionalAuth = async (req, res, next) => {
 
   try {
     const loaded = await loadUser(verified.decoded.id);
-    if (!loaded.error && loaded.user.active !== false && loaded.user.role) {
+    if (
+      !loaded.error &&
+      loaded.user.active !== false &&
+      loaded.user.role &&
+      !isTokenOlderThanPasswordChange(verified.decoded, loaded.user)
+    ) {
       req.user = loaded.user;
       req.token = extracted.token;
       req.tokenDecoded = verified.decoded;

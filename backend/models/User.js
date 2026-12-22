@@ -69,7 +69,6 @@ const userSchema = new mongoose.Schema(
     email: {
       type: String,
       required: [true, 'El email es obligatorio'],
-      unique: true,
       lowercase: true,
       trim: true,
       maxlength: 200,
@@ -137,7 +136,7 @@ const userSchema = new mongoose.Schema(
     //    Ahora viven en `Company`. Se mantienen para compatibilidad
     //    temporal con `server.js` seed y no deberían usarse en código nuevo.
     //    Eliminar después de migrar `seedInitialAdmin` y `auth.routes.js`.
-    ruc: { type: String, trim: true, sparse: true },
+    ruc: { type: String, trim: true },
     razonSocial: { type: String, trim: true },
     nombreComercial: { type: String, trim: true },
     dirMatriz: { type: String, trim: true },
@@ -166,7 +165,9 @@ userSchema.pre('save', async function (next) {
   try {
     const salt = await bcrypt.genSalt(BCRYPT_ROUNDS);
     this.password = await bcrypt.hash(this.password, salt);
-    this.passwordChangedAt = new Date(Date.now() - 1000); // -1s para que el JWT actual siga válido
+    // Marca el momento real del cambio. La validación de tokens usa una
+    // tolerancia de 1s para permitir el token emitido inmediatamente después.
+    this.passwordChangedAt = new Date();
     next();
   } catch (error) {
     next(error);
@@ -319,7 +320,10 @@ userSchema.statics.GLOBAL_ROLES = GLOBAL_ROLES;
  * Uso típico en login.
  */
 userSchema.statics.findByEmailWithPassword = function (email) {
-  return this.findOne({ email: email.toLowerCase().trim() }).select(
+  return this.findOne({
+    email: email.toLowerCase().trim(),
+    deletedAt: null,
+  }).select(
     '+password +passwordChangedAt +failedLoginAttempts +lockedUntil'
   );
 };
@@ -339,6 +343,8 @@ userSchema.statics.findByResetToken = function (hashedToken) {
   return this.findOne({
     passwordResetToken: hashedToken,
     passwordResetExpires: { $gt: new Date() },
+    deletedAt: null,
+    active: { $ne: false },
   }).select('+passwordResetToken +passwordResetExpires');
 };
 

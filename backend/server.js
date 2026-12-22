@@ -95,12 +95,8 @@ const rideRoutes = require('./routes/ride.routes');
 const bankRoutes = require('./routes/bank.routes');
 const productRoutes = require('./routes/product.routes');
 const creditNoteRoutes = require('./routes/credit-note.routes');
-
-// ⚠️ Rutas opcionales: solo se cargan si existen
-let debitNoteRoutes = null;
-let remissionGuideRoutes = null;
-try { debitNoteRoutes = require('./routes/debit-note.routes'); } catch { /* no existe aún */ }
-try { remissionGuideRoutes = require('./routes/remission-guide.routes'); } catch { /* no existe aún */ }
+const debitNoteRoutes = require('./routes/debit-note.routes');
+const remissionGuideRoutes = require('./routes/remission-guide.routes');
 
 // Servicios y middlewares
 const { startCronJobs, processOverdueInvoices } = require('./services/cron.service');
@@ -294,16 +290,8 @@ app.use('/api/bank', bankRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/credit-notes', creditNoteRoutes);
-
-// Rutas opcionales (si existen los archivos)
-if (debitNoteRoutes) {
-  app.use('/api/debit-notes', debitNoteRoutes);
-  log('info', 'Rutas montadas: /api/debit-notes');
-}
-if (remissionGuideRoutes) {
-  app.use('/api/remission-guides', remissionGuideRoutes);
-  log('info', 'Rutas montadas: /api/remission-guides');
-}
+app.use('/api/debit-notes', debitNoteRoutes);
+app.use('/api/remission-guides', remissionGuideRoutes);
 
 // ─── 10. Admin: trigger manual de cron ───────────────
 // 🔧 FIX 11: endpoint para forzar el proceso de vencidas
@@ -476,11 +464,22 @@ connectDB()
 // 🔧 FIX 9: cierre ordenado al recibir SIGTERM de Render
 let isShuttingDown = false;
 
+let forceShutdownTimer = null;
+
 const gracefulShutdown = async (signal) => {
   if (isShuttingDown) return;
   isShuttingDown = true;
 
   log('warn', `${signal} recibido. Iniciando cierre ordenado...`);
+
+  // Forzar salida si el cierre tarda más de 25s (Render mata a los 30s)
+  if (!forceShutdownTimer) {
+    forceShutdownTimer = setTimeout(() => {
+      log('warn', 'Forzando shutdown después de 25s...');
+      process.exit(1);
+    }, 25000);
+    if (typeof forceShutdownTimer.unref === 'function') forceShutdownTimer.unref();
+  }
 
   // 1. Dejar de aceptar nuevas conexiones
   if (server) {
@@ -507,18 +506,13 @@ const gracefulShutdown = async (signal) => {
     log('warn', `Error cerrando MongoDB: ${e.message}`);
   }
 
+  if (forceShutdownTimer) clearTimeout(forceShutdownTimer);
   log('success', 'Shutdown completo');
   process.exit(0);
 };
 
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-
-// Force shutdown si tarda más de 25s (Render mata a los 30s)
-const forceShutdownTimer = () => {
-  log('warn', 'Forzando shutdown después de 25s...');
-  setTimeout(() => process.exit(1), 25000).unref();
-};
 
 // ═══════════════════════════════════════════════════
 // Manejo de excepciones no capturadas

@@ -4,7 +4,6 @@
   "description": "API de contabilidad electrónica para Ecuador - ContadorApp. Facturación electrónica SRI, retenciones, notas de crédito, nómina, ATS y reportes NIIF.",
   "main": "server.js",
   "private": true,
-
   "author": {
     "name": "Roddy Ismael Ozaeta Cedeño",
     "email": "roddy.ozaeta@gmail.com",
@@ -18,7 +17,6 @@
     }
   ],
   "license": "UNLICENSED",
-
   "repository": {
     "type": "git",
     "url": "https://github.com/ozaetaroddy/contador-app.git",
@@ -29,12 +27,10 @@
     "email": "roddy.ozaeta@gmail.com"
   },
   "homepage": "https://contador-app-tau.vercel.app",
-
   "engines": {
     "node": ">=24.18.0",
     "npm": ">=10.0.0"
   },
-
   "scripts": {
     "start": "node server.js",
     "start:prod": "NODE_ENV=production node server.js",
@@ -45,9 +41,9 @@
     "cron:run": "node scripts/run-cron.js",
     "audit:prod": "npm audit --omit=dev --audit-level=high",
     "postinstall": "node -e \"console.log('✅ Dependencias instaladas · Node', process.version)\"",
-    "prestart": "node scripts/prestart-check.js"
+    "prestart": "node scripts/prestart-check.js",
+    "test": "node --test --test-concurrency=1 --test-reporter=spec \"tests/*.test.js\""
   },
-
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
@@ -69,11 +65,10 @@
     "xlsx": "^0.18.5",
     "xmlbuilder2": "^5.0.0"
   },
-
   "devDependencies": {
+    "mongodb-memory-server": "^10.4.3",
     "nodemon": "^3.1.4"
   },
-
   "keywords": [
     "contabilidad",
     "ecuador",

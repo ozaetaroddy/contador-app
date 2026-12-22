@@ -5,9 +5,14 @@ const { generateCreditNoteRide } = require('../services/credit-note-ride.service
 const CreditNote = require('../models/CreditNote');
 const Company = require('../models/Company');
 const Invoice = require('../models/Invoice');
-const Product = require('../models/Product');
-const StockMovement = require('../models/StockMovement');
 const Sequence = require('../models/Sequence');
+const stockService = require('../services/stock.service');
+const accounting = require('../services/accounting.service');
+const {
+  buildTaxTotalsFromItems,
+  getIvaCodigoPorcentaje,
+  lineBase,
+} = require('../utils/sri-tax');
 
 // ─── Helpers ────────────────────────────────────────
 const log = (level, msg) => {
@@ -21,9 +26,9 @@ const shortId = (id) => String(id || '').slice(-6);
 const formatSRI = (date) => {
   const d = new Date(date);
   if (isNaN(d.getTime())) return '';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  return `${dd}/${mm}/${d.getFullYear()}`;
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}/${mm}/${d.getUTCFullYear()}`;
 };
 
 // 🔧 MEJORA 3: si 'sent' lleva más de N minutos, permitir reintento
@@ -40,6 +45,7 @@ const isStaleSent = (cn) => {
 const itemSchema = Joi.object({
   product: Joi.string().allow(null, '').optional(),
   productCode: Joi.string().allow('').max(50).optional(),
+  unit: Joi.string().allow('').max(20).optional(),
   description: Joi.string().min(1).max(300).required(),
   quantity: Joi.number().min(0.0001).required(),
   unitPrice: Joi.number().min(0).required(),
@@ -57,41 +63,66 @@ const createSchema = Joi.object({
   restoreStock: Joi.boolean().optional(),
 });
 
-// 🔧 MEJORA 1 + 2: restauración idempotente y con kind correcto
+// Restauración de stock con servicio atómico (agrupa productos repetidos)
+// y devuelve las operaciones aplicadas para poder revertirlas si falla el guardado.
 const restoreStockForItems = async (items, companyId, userId, creditNote) => {
-  const restoredIds = [];
-  const errors = [];
+  const aggregated = stockService.aggregateItemsByProduct(items);
+  if (aggregated.length === 0) return [];
+  const refBase = {
+    kind: 'credit_note',
+    id: creditNote._id,
+    label: creditNote.number,
+    date: creditNote.date,
+  };
+  const ops = aggregated.map((entry) => ({
+    companyId,
+    productId: entry.productId,
+    delta: entry.quantity,
+    type: 'in',
+    warehouse: stockService.DEFAULT_WAREHOUSE,
+    unitCost: entry.weightedUnitCost || 0,
+    reason: `Devolución · ${creditNote.number}`,
+    reference: refBase,
+    userId,
+    // La nota de crédito reduce las ventas netas del producto
+    stats: {
+      kind: 'sale',
+      quantity: entry.quantity,
+      amount: entry.quantity * (entry.weightedUnitCost || 0),
+      sign: -1,
+    },
+  }));
+  return stockService.applyStockChanges(ops, { skipUntracked: true });
+};
 
-  for (const item of items) {
-    if (!item.product) continue;
-    try {
-      const product = await Product.findOne({ _id: item.product, company: companyId });
-      if (!product || !product.trackStock) continue;
-
-      const before = product.stock;
-      product.stock = before + Number(item.quantity);
-      await product.save();
-
-      const movement = await StockMovement.create({
-        company: companyId,
-        product: product._id,
-        type: 'in',
-        quantity: Number(item.quantity),
-        before,
-        after: product.stock,
-        unitCost: product.avgCost || item.unitPrice || 0,
-        reason: `Devolución · ${creditNote.number}`,
-        // 🔧 MEJORA 2: kind correcto
-        reference: { kind: 'credit_note', id: creditNote._id, label: creditNote.number },
-        createdBy: userId,
-      });
-      restoredIds.push({ itemId: item.product, movementId: movement._id });
-    } catch (err) {
-      errors.push({ product: item.product, error: err.message });
-    }
-  }
-
-  return { restoredIds, errors };
+// Revierte el stock restaurado por una nota de crédito (al anular/eliminar)
+const reverseStockForItems = async (items, companyId, userId, creditNote) => {
+  const aggregated = stockService.aggregateItemsByProduct(items);
+  if (aggregated.length === 0) return [];
+  const refBase = {
+    kind: 'credit_note',
+    id: creditNote._id,
+    label: creditNote.number,
+    date: creditNote.date,
+  };
+  const ops = aggregated.map((entry) => ({
+    companyId,
+    productId: entry.productId,
+    delta: -entry.quantity,
+    type: 'out',
+    warehouse: stockService.DEFAULT_WAREHOUSE,
+    unitCost: entry.weightedUnitCost || 0,
+    reason: `Reversión devolución · ${creditNote.number}`,
+    reference: refBase,
+    userId,
+    stats: {
+      kind: 'sale',
+      quantity: entry.quantity,
+      amount: entry.quantity * (entry.weightedUnitCost || 0),
+      sign: 1,
+    },
+  }));
+  return stockService.applyStockChanges(ops, { skipUntracked: true });
 };
 
 // ─── POST / — Crear nota de crédito ─────────────────
@@ -115,6 +146,7 @@ exports.create = async (req, res, next) => {
     const invoice = await Invoice.findOne({
       _id: invoiceId,
       company: req.company._id,
+      deletedAt: null,
     }).populate('contact', 'name tradeName taxId taxType email address');
 
     if (!invoice) return res.status(404).json({ message: 'Factura no encontrada' });
@@ -199,15 +231,13 @@ exports.create = async (req, res, next) => {
       });
     }
 
-    // 5. Secuencial atómico
-    const seq = await Sequence.findOneAndUpdate(
-      { company: req.company._id, documentType: 'NOTA_CREDITO' },
-      { $inc: { value: 1 } },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
-    );
-    const estab = req.company.establecimiento || '001';
-    const pe = req.company.puntoEmision || '001';
-    const number = `${estab}-${pe}-${seq.value.toString().padStart(9, '0')}`;
+    // 5. Secuencial atómico usando el servicio central de secuencias
+    const seq = await Sequence.nextFor(req.company, 'NOTA_CREDITO', {
+      userId: req.user._id,
+    });
+    const number = seq.format();
+    const shouldRestore =
+      restoreStock !== undefined ? !!restoreStock : reason === 'devolucion';
 
     // 6. Crear la nota (el modelo recalcula totales)
     const creditNote = await CreditNote.create({
@@ -241,39 +271,19 @@ exports.create = async (req, res, next) => {
         product: it.product || undefined,
         productCode: it.productCode || '',
         description: it.description,
+        unit: it.unit || 'Unidad',
         quantity: it.quantity,
         unitPrice: it.unitPrice,
         discount: it.discount || 0,
         taxRate: it.taxRate,
       })),
       sriStatus: 'pending',
+      restoreStockRequested: shouldRestore,
+      stockRestored: false,
       createdBy: req.user._id,
     });
 
-    // 🔧 MEJORA 1: restaurar stock con manejo de fallo parcial
-    const shouldRestore =
-      restoreStock !== undefined ? restoreStock : reason === 'devolucion';
-    if (shouldRestore && !creditNote.stockRestored) {
-      const result = await restoreStockForItems(
-        items,
-        req.company._id,
-        req.user._id,
-        creditNote
-      );
-
-      if (result.errors.length > 0) {
-        log(
-          'warn',
-          `[${shortId(creditNote._id)}] Stock restaurado parcialmente para ${creditNote.number}: ${result.errors.length} error(es)`
-        );
-        // Guardamos el estado parcial: true solo si TODOS se restauraron
-        creditNote.stockRestored = result.errors.length === 0;
-      } else {
-        creditNote.stockRestored = true;
-      }
-      creditNote.stockRestoredAt = new Date();
-      await creditNote.save();
-    }
+    // El stock se restaura cuando la nota es autorizada por el SRI (ver emitToSri)
 
     // 7. Devolver con populate
     const populated = await CreditNote.findById(creditNote._id)
@@ -342,6 +352,7 @@ exports.getOne = async (req, res, next) => {
     const cn = await CreditNote.findOne({
       _id: req.params.id,
       company: req.company._id,
+      deletedAt: null,
     })
       .populate('contact')
       .populate('invoice');
@@ -359,6 +370,7 @@ exports.emitToSri = async (req, res, next) => {
     cn = await CreditNote.findOne({
       _id: req.params.id,
       company: req.company._id,
+      deletedAt: null,
     }).populate('contact', 'name taxId taxType');
 
     if (!cn) return res.status(404).json({ message: 'Nota de crédito no encontrada' });
@@ -408,43 +420,40 @@ exports.emitToSri = async (req, res, next) => {
       numDocModificado: cn.invoiceNumber,
       fechaEmisionDocSustento: formatSRI(cn.invoiceDate),
       motivo: cn.motivoSRI || 'Otros motivos',
-      totalSinImpuestos: cn.subtotal,
+      totalSinImpuestos: Number(
+        (cn.subtotal - (cn.discountTotal || 0)).toFixed(2)
+      ),
       valorModificacion: cn.total,
       moneda: 'DOLAR',
-      totalConImpuestos: [
-        {
-          codigo: '2',
-          codigoPorcentaje: '4',
-          baseImponible: Number((cn.subtotal - cn.discountTotal).toFixed(2)),
-          valor: cn.taxTotal,
-        },
-      ],
-      detalles: cn.items.map((it, i) => ({
-        codigoInterno: it.productCode || `ITEM${i + 1}`,
-        descripcion: it.description,
-        cantidad: it.quantity,
-        precioUnitario: it.unitPrice,
-        descuento: it.discount || 0,
-        precioTotalSinImpuesto: Number(
-          (it.quantity * it.unitPrice - (it.discount || 0)).toFixed(2)
-        ),
-        impuestos: [
-          {
-            codigo: '2',
-            codigoPorcentaje: '4',
-            tarifa: it.taxRate,
-            baseImponible: Number(
-              (it.quantity * it.unitPrice - (it.discount || 0)).toFixed(2)
-            ),
-            valor: Number(
-              (
-                (it.quantity * it.unitPrice - (it.discount || 0)) *
-                (it.taxRate / 100)
-              ).toFixed(2)
-            ),
-          },
-        ],
-      })),
+      totalConImpuestos: buildTaxTotalsFromItems(cn.items).map(
+        ({ codigo, codigoPorcentaje, baseImponible, valor }) => ({
+          codigo,
+          codigoPorcentaje,
+          baseImponible,
+          valor,
+        })
+      ),
+      detalles: cn.items.map((it, i) => {
+        const base = lineBase(it);
+        const taxRate = Number(it.taxRate ?? 0);
+        return {
+          codigoInterno: it.productCode || `ITEM${i + 1}`,
+          descripcion: it.description,
+          cantidad: it.quantity,
+          precioUnitario: it.unitPrice,
+          descuento: it.discount || 0,
+          precioTotalSinImpuesto: Number(base.toFixed(2)),
+          impuestos: [
+            {
+              codigo: '2',
+              codigoPorcentaje: getIvaCodigoPorcentaje(taxRate, it.taxCode),
+              tarifa: taxRate,
+              baseImponible: Number(base.toFixed(2)),
+              valor: Number((base * (taxRate / 100)).toFixed(2)),
+            },
+          ],
+        };
+      }),
     };
 
     // Marcar como 'sent' ANTES de la llamada
@@ -473,12 +482,37 @@ exports.emitToSri = async (req, res, next) => {
     }
 
     // Persistir resultado
+    let restoredApplied = [];
+    let stockRestoreError = null;
     if (result?.estado === 'AUTORIZADO') {
       cn.markAsAuthorized({
         claveAcceso: result.claveAcceso,
         numeroAutorizacion: result.numeroAutorizacion,
         xmlFirmado: result.xmlFirmado,
       });
+
+      // Restaurar stock solo cuando el SRI autoriza la nota.
+      // Si el guardado posterior falla, se revierte el stock aplicado para
+      // evitar restauraciones duplicadas al reintentar.
+      if (cn.restoreStockRequested && !cn.stockRestored) {
+        try {
+          restoredApplied = await restoreStockForItems(
+            cn.items,
+            req.company._id,
+            req.user._id,
+            cn
+          );
+          cn.stockRestored = true;
+          cn.stockRestoredAt = new Date();
+        } catch (stockErr) {
+          stockRestoreError = stockErr.message;
+          cn.stockRestored = false;
+          log(
+            'error',
+            `[${shortId(cn._id)}] No se pudo restaurar stock de ${cn.number}: ${stockErr.message}`
+          );
+        }
+      }
     } else {
       // 🔧 MEJORA 4: markAsReturned ahora puede llevar claveAcceso (si el SDK lo entrega)
       cn.markAsReturned(result?.mensajes || [
@@ -488,7 +522,26 @@ exports.emitToSri = async (req, res, next) => {
       if (result?.xmlFirmado) cn.xmlFirmado = result.xmlFirmado;
     }
     cn.updatedBy = req.user._id;
-    await cn.save();
+    try {
+      await cn.save();
+    } catch (saveErr) {
+      await stockService.revertAppliedStock(restoredApplied);
+      throw saveErr;
+    }
+
+    // Asiento contable automático de la nota autorizada
+    let accountingWarning = null;
+    if (result?.estado === 'AUTORIZADO') {
+      try {
+        await accounting.createCreditNoteEntry(cn, req.company._id, req.user._id);
+      } catch (accErr) {
+        accountingWarning = accErr.message;
+        log(
+          'error',
+          `[${shortId(cn._id)}] Asiento contable no creado para ${cn.number}: ${accErr.message}`
+        );
+      }
+    }
 
     log(
       'info',
@@ -501,6 +554,9 @@ exports.emitToSri = async (req, res, next) => {
       numeroAutorizacion: result?.numeroAutorizacion || null,
       mensajes: result?.mensajes || [],
       sriStatus: cn.sriStatus,
+      stockRestored: cn.stockRestored,
+      ...(stockRestoreError ? { stockRestoreError } : {}),
+      ...(accountingWarning ? { accountingWarning } : {}),
     });
   } catch (error) {
     log('error', `Error en emitToSri: ${error.message}`);
@@ -518,6 +574,7 @@ exports.downloadXml = async (req, res, next) => {
     const cn = await CreditNote.findOne({
       _id: req.params.id,
       company: req.company._id,
+      deletedAt: null,
     }).select('+xmlFirmado');
 
     if (!cn) return res.status(404).json({ message: 'Nota no encontrada' });
@@ -545,6 +602,7 @@ exports.checkSriStatus = async (req, res, next) => {
     const cn = await CreditNote.findOne({
       _id: req.params.id,
       company: req.company._id,
+      deletedAt: null,
     }).select('number sriStatus claveAcceso numeroAutorizacion authorizedAt sriMessages sentToSRIAt');
 
     if (!cn) return res.status(404).json({ message: 'Nota no encontrada' });
@@ -575,6 +633,7 @@ exports.cancel = async (req, res, next) => {
     const cn = await CreditNote.findOne({
       _id: req.params.id,
       company: req.company._id,
+      deletedAt: null,
     });
 
     if (!cn) return res.status(404).json({ message: 'Nota no encontrada' });
@@ -584,11 +643,54 @@ exports.cancel = async (req, res, next) => {
       return res.status(400).json({ message: check.reason });
     }
 
+    let reversedApplied = [];
+    if (cn.stockRestored) {
+      try {
+        reversedApplied = await reverseStockForItems(
+          cn.items,
+          req.company._id,
+          req.user._id,
+          cn
+        );
+      } catch (stockErr) {
+        return res.status(400).json({
+          message: `No se pudo revertir el stock restaurado por esta nota: ${stockErr.message}`,
+          code: stockErr.code || 'STOCK_ERROR',
+        });
+      }
+    }
+
+    // Reversar asiento contable si la nota llegó a contabilizarse
+    try {
+      await accounting.reverseEntryForCreditNote(
+        cn,
+        req.company._id,
+        req.user._id,
+        'Nota de crédito anulada'
+      );
+    } catch (accErr) {
+      await stockService.revertAppliedStock(reversedApplied);
+      log('error', `Error reversando asiento de NC ${cn.number}: ${accErr.message}`);
+      return res.status(500).json({
+        message: 'No se pudo reversar el asiento contable de la nota de crédito',
+        code: 'ACCOUNTING_ERROR',
+      });
+    }
+
+    if (cn.stockRestored) {
+      cn.stockRestored = false;
+      cn.stockRestoredAt = undefined;
+    }
     cn.deletedAt = new Date();
     cn.deletedBy = req.user._id;
     cn.sriStatus = 'cancelled';
     cn.updatedBy = req.user._id;
-    await cn.save();
+    try {
+      await cn.save();
+    } catch (saveErr) {
+      await stockService.revertAppliedStock(reversedApplied);
+      throw saveErr;
+    }
 
     log(
       'info',
@@ -613,6 +715,7 @@ exports.remove = async (req, res, next) => {
     const cn = await CreditNote.findOne({
       _id: req.params.id,
       company: req.company._id,
+      deletedAt: null,
     });
     if (!cn) return res.status(404).json({ message: 'Nota no encontrada' });
 
@@ -621,11 +724,38 @@ exports.remove = async (req, res, next) => {
       return res.status(400).json({ message: check.reason });
     }
 
+    let reversedApplied = [];
     if (cn.stockRestored) {
-      log(
-        'warn',
-        `[${shortId(cn._id)}] Eliminando nota ${cn.number} con stock ya restaurado. Revisa el inventario manualmente.`
+      try {
+        reversedApplied = await reverseStockForItems(
+          cn.items,
+          req.company._id,
+          req.user._id,
+          cn
+        );
+      } catch (stockErr) {
+        return res.status(400).json({
+          message: `No se pudo revertir el stock restaurado por esta nota: ${stockErr.message}`,
+          code: stockErr.code || 'STOCK_ERROR',
+        });
+      }
+    }
+
+    // Reversar asiento contable si existe
+    try {
+      await accounting.reverseEntryForCreditNote(
+        cn,
+        req.company._id,
+        req.user._id,
+        'Nota de crédito eliminada'
       );
+    } catch (accErr) {
+      await stockService.revertAppliedStock(reversedApplied);
+      log('error', `Error reversando asiento de NC ${cn.number}: ${accErr.message}`);
+      return res.status(500).json({
+        message: 'No se pudo reversar el asiento contable de la nota de crédito',
+        code: 'ACCOUNTING_ERROR',
+      });
     }
 
     await cn.deleteOne();
@@ -647,6 +777,7 @@ exports.downloadRide = async (req, res, next) => {
       CreditNote.findOne({
         _id: req.params.id,
         company: req.company._id,
+        deletedAt: null,
       })
         .populate('contact', 'name tradeName taxId taxType email address')
         .populate('invoice', 'number date total'),

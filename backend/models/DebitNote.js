@@ -245,7 +245,27 @@ debitNoteSchema.pre('validate', function (next) {
     }
   }
 
-  // 4. Validar que el total no sea negativo
+  // 4. Recalcular totales antes de validar (los campos son required y el
+  //    pre('save') se ejecuta después de la validación en Mongoose).
+  if (Array.isArray(this.items) && this.items.length > 0) {
+    let subtotal = 0;
+    let discountTotal = 0;
+    let taxTotal = 0;
+    for (const item of this.items) {
+      const line = (item.quantity || 0) * (item.unitPrice || 0);
+      const disc = item.discount || 0;
+      const base = line - disc;
+      subtotal += line;
+      discountTotal += disc;
+      taxTotal += base * ((item.taxRate || 0) / 100);
+    }
+    this.subtotal = Number(subtotal.toFixed(2));
+    this.discountTotal = Number(discountTotal.toFixed(2));
+    this.taxTotal = Number(taxTotal.toFixed(2));
+    this.total = Number((this.subtotal - this.discountTotal + this.taxTotal).toFixed(2));
+  }
+
+  // 5. Validar que el total no sea negativo
   if (this.total !== undefined && this.total < 0) {
     return next(new Error('El total de la nota no puede ser negativo'));
   }
@@ -311,6 +331,7 @@ debitNoteSchema.methods.summary = function () {
 debitNoteSchema.methods.canBeSentToSRI = function () {
   if (this.deletedAt) return { canSend: false, reason: 'La nota está eliminada' };
   if (this.sriStatus === 'authorized') return { canSend: false, reason: 'La nota ya está autorizada' };
+  if (this.sriStatus === 'cancelled') return { canSend: false, reason: 'La nota está cancelada' };
   if (this.sriStatus === 'sent') return { canSend: false, reason: 'La nota ya fue enviada, esperando respuesta' };
   if (this.total <= 0) return { canSend: false, reason: 'La nota tiene total cero o negativo' };
   return { canSend: true, reason: null };

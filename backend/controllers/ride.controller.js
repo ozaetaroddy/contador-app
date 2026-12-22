@@ -46,7 +46,7 @@ const ensureValidId = (res, id, label = 'factura') => {
 
 // 🔧 MEJORA 11: ETag ligero a partir de claveAcceso + fecha
 const buildEtag = (invoice) =>
-  `"${(invoice.claveAcceso || invoice._id).slice(-12)}-${new Date(invoice.updatedAt || invoice.date).getTime()}"`;
+  `"${String(invoice.claveAcceso || invoice._id).slice(-12)}-${new Date(invoice.updatedAt || invoice.date).getTime()}"`;
 
 // ─── GET /api/invoices/:id/ride — RIDE (PDF) ─────────
 exports.downloadRide = async (req, res, next) => {

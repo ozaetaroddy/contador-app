@@ -25,6 +25,34 @@ const PLAN_LIMITS = {
  * Valida un RUC ecuatoriano (13 dígitos, módulo 11).
  * Retorna { valid: boolean, error?: string }
  */
+function validateCedulaEC(cedula) {
+  if (!cedula || typeof cedula !== 'string') return { valid: false, error: 'Cédula vacía' };
+  const clean = cedula.trim();
+  if (!/^\d{10}$/.test(clean)) {
+    return { valid: false, error: 'La cédula debe tener 10 dígitos numéricos' };
+  }
+  if (!PROVINCIAS_EC.has(clean.slice(0, 2))) {
+    return { valid: false, error: `Provincia "${clean.slice(0, 2)}" inválida` };
+  }
+  const tercerDigito = parseInt(clean[2], 10);
+  if (tercerDigito >= 6) {
+    return { valid: false, error: 'Tercer dígito inválido para cédula' };
+  }
+
+  let suma = 0;
+  for (let i = 0; i < 9; i++) {
+    let producto = parseInt(clean[i], 10) * (i % 2 === 0 ? 2 : 1);
+    if (producto > 9) producto -= 9;
+    suma += producto;
+  }
+  const residuo = suma % 10;
+  const esperado = residuo === 0 ? 0 : 10 - residuo;
+  if (parseInt(clean[9], 10) !== esperado) {
+    return { valid: false, error: `Dígito verificador inválido (esperado ${esperado})` };
+  }
+  return { valid: true };
+}
+
 function validateRucEC(ruc) {
   if (!ruc || typeof ruc !== 'string') return { valid: false, error: 'RUC vacío' };
   const clean = ruc.trim();
@@ -36,41 +64,32 @@ function validateRucEC(ruc) {
   }
 
   const tercerDigito = parseInt(clean[2], 10);
-  if (tercerDigito === 9 || tercerDigito === 6 || tercerDigito === 0) {
-    // Estos casos son especiales; validamos con módulo 11 general
-  }
-  if (tercerDigito > 9) {
-    return { valid: false, error: 'Tercer dígito inválido' };
-  }
-
-  // Últimos 3 dígitos deben ser 001 para la matriz (regla SRI)
-  // (no obligatorio para establecimientos, pero advertimos)
   const establecimiento = clean.slice(10, 13);
 
-  // Validación módulo 11 (aplica a personas naturales y jurídicas)
-  const coeficientes =
-    tercerDigito < 6
-      ? [2, 1, 2, 1, 2, 1, 2, 1, 2]  // cédula/persona natural
-      : [4, 3, 2, 7, 6, 5, 4, 3, 2]; // sociedades
+  // Tercer dígito: 0-5 persona natural, 6 sociedad, 9 extranjero.
+  if (tercerDigito > 5 && tercerDigito !== 6 && tercerDigito !== 9) {
+    return { valid: false, error: 'Tercer dígito inválido para RUC' };
+  }
 
+  // Persona natural: los primeros 10 dígitos deben ser una cédula válida.
+  if (tercerDigito < 6) {
+    const cedulaResult = validateCedulaEC(clean.slice(0, 10));
+    if (!cedulaResult.valid) return cedulaResult;
+    return { valid: true, establecimiento };
+  }
+
+  // Sociedad (6) o extranjero (9): módulo 11.
+  const coeficientes = [4, 3, 2, 7, 6, 5, 4, 3, 2];
   let suma = 0;
   for (let i = 0; i < 9; i++) {
-    let producto = parseInt(clean[i], 10) * coeficientes[i];
-    if (producto >= 10 && tercerDigito < 6) producto -= 9;
-    suma += producto;
+    suma += parseInt(clean[i], 10) * coeficientes[i];
   }
-
   const residuo = suma % 11;
-  const digitoValidador = parseInt(clean[9], 10);
-
-  let esperado;
-  if (tercerDigito < 6) {
-    esperado = residuo === 0 ? 0 : 11 - residuo;
-  } else {
-    esperado = residuo === 0 ? 0 : 11 - residuo;
-    if (esperado === 11) esperado = 0;
+  const esperado = residuo === 0 ? 0 : 11 - residuo;
+  if (esperado >= 10) {
+    return { valid: false, error: 'RUC con dígito verificador inválido' };
   }
-
+  const digitoValidador = parseInt(clean[9], 10);
   if (digitoValidador !== esperado) {
     return { valid: false, error: `Dígito verificador inválido (esperado ${esperado}, recibido ${digitoValidador})` };
   }
@@ -118,7 +137,6 @@ const companySchema = new mongoose.Schema(
     ruc: {
       type: String,
       required: [true, 'El RUC es obligatorio'],
-      unique: true,
       trim: true,
       validate: {
         validator: (v) => validateRucEC(v).valid,

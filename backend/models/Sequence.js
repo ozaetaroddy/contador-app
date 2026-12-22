@@ -230,6 +230,7 @@ sequenceSchema.statics.nextFor = async function (company, documentType, options 
     documentType,
     establecimiento: estab,
     puntoEmision: pe,
+    deletedAt: null,
   };
 
   const update = {
@@ -278,6 +279,7 @@ sequenceSchema.statics.peek = async function (company, documentType, options = {
     documentType,
     establecimiento: estab,
     puntoEmision: pe,
+    deletedAt: null,
   });
 
   // Si no existe, el próximo es 1
@@ -319,6 +321,7 @@ sequenceSchema.statics.reset = async function (companyId, documentType, options 
       documentType,
       establecimiento: estab,
       puntoEmision: pe,
+      deletedAt: null,
     },
     {
       $set: {

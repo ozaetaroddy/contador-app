@@ -24,6 +24,7 @@ const itemSchema = new mongoose.Schema(
     product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
     productCode: { type: String, trim: true, maxlength: 50 },
     description: { type: String, required: true, trim: true, maxlength: 300 },
+    unit: { type: String, default: 'Unidad', trim: true, maxlength: 20 },
     quantity: {
       type: Number,
       required: true,
@@ -158,6 +159,7 @@ const creditNoteSchema = new mongoose.Schema(
     total: { type: Number, required: true, min: 0 },
 
     // ─── Restauración de stock ────────────────────
+    restoreStockRequested: { type: Boolean, default: false },
     stockRestored: { type: Boolean, default: false },
     stockRestoredAt: { type: Date },
 
@@ -236,7 +238,27 @@ creditNoteSchema.pre('validate', function (next) {
     }
   }
 
-  // 4. Validar que el total no sea negativo
+  // 4. Recalcular totales antes de validar (los campos son required y el
+  //    pre('save') se ejecuta después de la validación en Mongoose).
+  if (Array.isArray(this.items) && this.items.length > 0) {
+    let subtotal = 0;
+    let discountTotal = 0;
+    let taxTotal = 0;
+    for (const item of this.items) {
+      const line = (item.quantity || 0) * (item.unitPrice || 0);
+      const disc = item.discount || 0;
+      const base = line - disc;
+      subtotal += line;
+      discountTotal += disc;
+      taxTotal += base * ((item.taxRate || 0) / 100);
+    }
+    this.subtotal = Number(subtotal.toFixed(2));
+    this.discountTotal = Number(discountTotal.toFixed(2));
+    this.taxTotal = Number(taxTotal.toFixed(2));
+    this.total = Number((this.subtotal - this.discountTotal + this.taxTotal).toFixed(2));
+  }
+
+  // 5. Validar que el total no sea negativo
   if (this.total !== undefined && this.total < 0) {
     return next(new Error('El total de la nota no puede ser negativo'));
   }
@@ -322,6 +344,12 @@ creditNoteSchema.methods.canBeSentToSRI = function () {
 creditNoteSchema.methods.canBeDeleted = function () {
   if (this.sriStatus === 'authorized') {
     return { canDelete: false, reason: 'No se puede eliminar una nota autorizada por el SRI' };
+  }
+  if (this.sriStatus === 'sent') {
+    return {
+      canDelete: false,
+      reason: 'No se puede eliminar una nota enviada al SRI. Espera la respuesta.',
+    };
   }
   if (this.deletedAt) {
     return { canDelete: false, reason: 'La nota ya está eliminada' };

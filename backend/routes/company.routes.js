@@ -27,9 +27,97 @@ const shortId = (id) => String(id || '').slice(-6);
 const SAFE_PROJECTION =
   '-certificado.p12Encrypted -certificado.p12PasswordEncrypted -__v';
 
-// ─── Schemas Joi (sin cambios) ───────────────────────
-// ... (mantén los mismos schemas que ya tenías: addressSchema, createSchema, updateSchema,
-//      memberAddSchema, memberUpdateSchema, transferOwnershipSchema) ...
+// ─── Schemas Joi ─────────────────────────────────────
+const rucSchema = Joi.string()
+  .trim()
+  .pattern(/^\d{13}$/)
+  .custom((value, helpers) => {
+    if (!Company.validateRuc(value).valid) return helpers.error('any.invalid');
+    return value;
+  }, 'validación de RUC ecuatoriano')
+  .messages({
+    'string.pattern.base': 'El RUC debe tener 13 dígitos numéricos',
+    'any.invalid': 'El RUC ecuatoriano no es válido',
+  });
+
+const addressSchema = Joi.object({
+  provincia: Joi.string().allow('').max(2),
+  canton: Joi.string().allow('').max(100),
+  parroquia: Joi.string().allow('').max(100),
+  callePrincipal: Joi.string().allow('').max(200),
+  numero: Joi.string().allow('').max(20),
+  calleSecundaria: Joi.string().allow('').max(200),
+  referencia: Joi.string().allow('').max(300),
+});
+
+const settingsSchema = Joi.object({
+  defaultTaxRate: Joi.number().min(0).max(100),
+  defaultRetentionRent: Joi.number().min(0).max(100),
+  defaultRetentionIva: Joi.number().min(0).max(100),
+  sendOverdueEmail: Joi.boolean(),
+  overdueEmailDays: Joi.number().integer().min(0).max(90),
+  invoicePrefix: Joi.string().allow('').max(10),
+});
+
+const companyFields = {
+  ruc: rucSchema,
+  razonSocial: Joi.string().trim().min(1).max(300),
+  nombreComercial: Joi.string().allow('').trim().max(300),
+  dirMatriz: Joi.string().trim().min(1).max(500),
+  establecimiento: Joi.string().pattern(/^\d{3}$/).messages({
+    'string.pattern.base': 'El establecimiento debe ser 3 dígitos (ej: 001)',
+  }),
+  puntoEmision: Joi.string().pattern(/^\d{3}$/).messages({
+    'string.pattern.base': 'El punto de emisión debe ser 3 dígitos (ej: 001)',
+  }),
+  direccionEstablecimiento: Joi.string().allow('').max(500),
+  obligadoContabilidad: Joi.boolean(),
+  regimen: Joi.string().valid(...Object.keys(Company.REGIMENES)),
+  email: Joi.string().allow('').trim().lowercase().email({ tlds: { allow: false } }).max(200),
+  phone: Joi.string().allow('').trim().max(30),
+  website: Joi.string().allow('').trim().max(300),
+  activityCode: Joi.string().allow('').trim().max(10),
+  activityDescription: Joi.string().allow('').trim().max(500),
+  color: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/).messages({
+    'string.pattern.base': 'El color debe ser hexadecimal (ej: #2563eb)',
+  }),
+  ambienteSRI: Joi.string().valid('1', '2'),
+  address: addressSchema,
+  logoUrl: Joi.string().allow('').trim().max(500),
+  contribuyenteEspecial: Joi.string().allow('').trim().max(20),
+  agenteRetencion: Joi.string().allow('').trim().max(20),
+  settings: settingsSchema,
+};
+
+const createSchema = Joi.object({
+  ...companyFields,
+  ruc: companyFields.ruc.required(),
+  razonSocial: companyFields.razonSocial.required(),
+  dirMatriz: companyFields.dirMatriz.required(),
+  establecimiento: companyFields.establecimiento.default('001'),
+  puntoEmision: companyFields.puntoEmision.default('001'),
+  regimen: companyFields.regimen.default('general'),
+  ambienteSRI: companyFields.ambienteSRI.default('1'),
+});
+
+const updateSchema = Joi.object(companyFields).min(1);
+
+const memberAddSchema = Joi.object({
+  email: Joi.string().trim().lowercase().email({ tlds: { allow: false } }).required(),
+  role: Joi.string().valid('admin', 'accountant', 'assistant').default('accountant'),
+});
+
+const memberUpdateSchema = Joi.object({
+  role: Joi.string().valid('admin', 'accountant', 'assistant'),
+  active: Joi.boolean(),
+}).or('role', 'active');
+
+const transferOwnershipSchema = Joi.object({
+  newOwnerUserId: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).required().messages({
+    'string.pattern.base': 'newOwnerUserId inválido',
+    'any.required': 'newOwnerUserId es obligatorio',
+  }),
+});
 
 // ═══════════════════════════════════════════════════
 // ✅ FIX: ruta PÚBLICA antes de aplicar protect
@@ -59,17 +147,26 @@ router.get('/', async (req, res, next) => {
   try {
     const { active, search } = req.query;
 
-    const filter = {
-      $or: [{ owner: req.user._id }, { 'members.user': req.user._id }],
-      deletedAt: null,
+    const ownershipFilter = {
+      $or: [
+        { owner: req.user._id },
+        {
+          members: {
+            $elemMatch: { user: req.user._id, active: { $ne: false } },
+          },
+        },
+      ],
     };
+    const filter = { deletedAt: null, $and: [ownershipFilter] };
     if (active !== undefined) filter.active = active === 'true';
     if (search) {
-      filter.$or = [
-        { razonSocial: { $regex: search, $options: 'i' } },
-        { nombreComercial: { $regex: search, $options: 'i' } },
-        { ruc: { $regex: search, $options: 'i' } },
-      ];
+      filter.$and.push({
+        $or: [
+          { razonSocial: { $regex: search, $options: 'i' } },
+          { nombreComercial: { $regex: search, $options: 'i' } },
+          { ruc: { $regex: search, $options: 'i' } },
+        ],
+      });
     }
 
     const companies = await Company.find(filter)
@@ -121,8 +218,11 @@ router.post('/', async (req, res, next) => {
       ambienteSRI: value.ambienteSRI,
       address: value.address,
       logoUrl: value.logoUrl,
+      contribuyenteEspecial: value.contribuyenteEspecial,
+      agenteRetencion: value.agenteRetencion,
+      settings: value.settings,
       owner: req.user._id,
-      members: [{ user: req.user._id, role: 'owner' }],
+      members: [{ user: req.user._id, role: 'owner', active: true }],
       createdBy: req.user._id,
     });
 
@@ -146,7 +246,15 @@ router.get('/:id', async (req, res, next) => {
     }
     const company = await Company.findOne({
       _id: req.params.id,
-      $or: [{ owner: req.user._id }, { 'members.user': req.user._id }],
+      deletedAt: null,
+      $or: [
+        { owner: req.user._id },
+        {
+          members: {
+            $elemMatch: { user: req.user._id, active: { $ne: false } },
+          },
+        },
+      ],
     }).select(SAFE_PROJECTION);
 
     if (!company) return res.status(404).json({ message: 'Empresa no encontrada' });
@@ -166,7 +274,15 @@ router.get('/:id/stats', async (req, res, next) => {
     }
     const company = await Company.findOne({
       _id: req.params.id,
-      $or: [{ owner: req.user._id }, { 'members.user': req.user._id }],
+      deletedAt: null,
+      $or: [
+        { owner: req.user._id },
+        {
+          members: {
+            $elemMatch: { user: req.user._id, active: { $ne: false } },
+          },
+        },
+      ],
     }).select('_id ruc razonSocial');
     if (!company) return res.status(404).json({ message: 'Empresa no encontrada' });
 
@@ -228,7 +344,8 @@ router.put(
         'establecimiento', 'puntoEmision', 'direccionEstablecimiento',
         'obligadoContabilidad', 'regimen', 'email', 'phone', 'website',
         'activityCode', 'activityDescription', 'color', 'ambienteSRI',
-        'address', 'logoUrl',
+        'address', 'logoUrl', 'contribuyenteEspecial', 'agenteRetencion',
+        'settings',
       ];
       allowedFields.forEach((field) => {
         if (value[field] !== undefined) req.company[field] = value[field];
@@ -420,10 +537,15 @@ router.patch(
           message: 'No puedes cambiar el rol del dueño. Transfiere la propiedad primero.',
         });
       }
-      member.role = value.role;
+      if (value.role !== undefined) member.role = value.role;
+      if (value.active !== undefined) member.active = value.active;
       req.company.updatedBy = req.user._id;
       await req.company.save();
-      res.json({ message: `Rol actualizado a ${value.role}`, role: value.role });
+      res.json({
+        message: 'Miembro actualizado correctamente',
+        role: member.role,
+        active: member.active !== false,
+      });
     } catch (error) {
       next(error);
     }
@@ -491,6 +613,11 @@ router.post(
       if (!newOwnerMember) {
         return res.status(400).json({
           message: 'El nuevo dueño debe ser miembro de la empresa. Añádelo primero.',
+        });
+      }
+      if (newOwnerMember.active === false) {
+        return res.status(400).json({
+          message: 'No se puede transferir la propiedad a un miembro desactivado.',
         });
       }
       const oldOwnerId = req.company.owner;

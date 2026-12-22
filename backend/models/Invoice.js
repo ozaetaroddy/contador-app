@@ -106,6 +106,7 @@ const paymentSchema = new mongoose.Schema(
     reference: { type: String, trim: true, maxlength: 100 }, // N° transferencia, cheque, etc.
     notes: { type: String, trim: true, maxlength: 500 },
     registeredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    bankMovement: { type: mongoose.Schema.Types.ObjectId, ref: 'BankMovement' },
   },
   { _id: true }
 );
@@ -214,6 +215,10 @@ const invoiceSchema = new mongoose.Schema(
     ivaRetention: { type: Number, default: 0, min: 0 },
     hasRetention: { type: Boolean, default: false },
 
+    // ─── Datos para ATS (compras / ventas) ────────
+    codSustento: { type: String, trim: true, maxlength: 2, default: '01' },
+    tipoComprobante: { type: String, trim: true, maxlength: 2, default: '01' },
+
     // ─── Estado ───────────────────────────────────
     status: {
       type: String,
@@ -259,6 +264,10 @@ const invoiceSchema = new mongoose.Schema(
     // ─── Draft tracking ───────────────────────────
     draftEditedAt: { type: Date },
     isDraft: { type: Boolean, default: false },
+
+    // ─── Control de reversión de stock (idempotencia) ─
+    stockReversed: { type: Boolean, default: false },
+    stockReversedAt: { type: Date },
 
     // ─── Auditoría ────────────────────────────────
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
@@ -354,6 +363,12 @@ invoiceSchema.pre('save', function (next) {
         this.sriStatus === 'authorized'
       ) {
         this.status = 'overdue';
+      } else if (['paid', 'partial', 'overdue'].includes(this.status)) {
+        // Al revertir pagos (ej. desconciliación bancaria) recuperar estado real
+        this.status =
+          this.sriStatus === 'authorized' || this.sriStatus === 'sent'
+            ? 'sent'
+            : 'draft';
       }
     }
   }
@@ -440,20 +455,29 @@ invoiceSchema.methods.canBeEdited = function () {
 /**
  * Registrar un pago.
  */
-invoiceSchema.methods.addPayment = function (amount, method = 'cash', reference = null, userId = null) {
+invoiceSchema.methods.addPayment = function (
+  amount,
+  method = 'cash',
+  reference = null,
+  userId = null,
+  options = {}
+) {
+  const amt = Number(amount);
   const pending = this.pendingAmount();
-  if (amount <= 0) throw new Error('El monto debe ser mayor a cero');
-  if (amount > pending + 0.01) {
-    throw new Error(`El pago ($${amount}) excede lo pendiente ($${pending})`);
+  if (!Number.isFinite(amt) || amt <= 0) throw new Error('El monto debe ser mayor a cero');
+  if (amt > pending + 0.01) {
+    throw new Error(`El pago ($${amt}) excede lo pendiente ($${pending})`);
   }
   this.paymentHistory.push({
-    date: new Date(),
-    amount,
-    method,
-    reference,
+    date: options.date || new Date(),
+    amount: amt,
+    method: options.method || method,
+    reference: options.reference !== undefined ? options.reference : reference,
+    notes: options.notes,
     registeredBy: userId,
+    bankMovement: options.bankMovement,
   });
-  this.paidAmount = Number((this.paidAmount + amount).toFixed(2));
+  this.paidAmount = Number((Number(this.paidAmount || 0) + amt).toFixed(2));
   return this;
 };
 

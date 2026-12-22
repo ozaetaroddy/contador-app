@@ -47,25 +47,9 @@ const registerEventListeners = () => {
     log('error', `Error de conexión MongoDB: ${err.message}`);
   });
 
-  // Cierre limpio del proceso
-  const shutdown = async (signal) => {
-    log('warn', `Recibida señal ${signal}. Cerrando conexión MongoDB...`);
-    try {
-      await mongoose.connection.close();
-      log('success', 'Conexión MongoDB cerrada correctamente.');
-      process.exit(0);
-    } catch (err) {
-      log('error', `Error cerrando conexión: ${err.message}`);
-      process.exit(1);
-    }
-  };
-
-  // Solo registrar una vez por proceso
-  if (!process.__mongoShutdownRegistered) {
-    process.__mongoShutdownRegistered = true;
-    process.on('SIGINT', () => shutdown('SIGINT'));
-    process.on('SIGTERM', () => shutdown('SIGTERM'));
-  }
+  // NOTA: el cierre ordenado por señales (SIGINT/SIGTERM) lo maneja
+  // `server.js` (gracefulShutdown), que también cierra el servidor HTTP.
+  // Aquí no se registran handlers para evitar cierres prematuros/duplicados.
 };
 
 // ─── Sleep helper ────────────────────────────────

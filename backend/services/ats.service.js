@@ -109,6 +109,7 @@ function getTpIdProv(doc) {
   }
   // Fallback: inferir por longitud de `identificacion`
   const id = String(doc.identificacion || '').trim();
+  if (id === '9999999999999') return TP_ID_PROV.CONSUMIDOR_FINAL;
   if (id.length === 13) return TP_ID_PROV.RUC;
   if (id.length === 10) return TP_ID_PROV.CEDULA;
   if (id.length > 0) return TP_ID_PROV.PASAPORTE;
@@ -126,6 +127,7 @@ function getTpIdCliente(doc) {
     return doc.tpIdCliente;
   }
   const id = String(doc.identificacion || '').trim();
+  if (id === '9999999999999') return TP_ID_CLIENTE.CONSUMIDOR_FINAL;
   if (id.length === 13) return TP_ID_CLIENTE.RUC;
   if (id.length === 10) return TP_ID_CLIENTE.CEDULA;
   if (id.length > 0) return TP_ID_CLIENTE.PASAPORTE;
@@ -150,6 +152,22 @@ function num(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return '0.00';
   return Math.abs(n) < 0.005 ? '0.00' : n.toFixed(2);
+}
+
+/**
+ * Determina la tarifa de IVA de un documento ATS.
+ * Prioriza `taxRate` explícito; si no viene, la infiere de iva / base.
+ */
+function inferTaxRate(doc) {
+  if (doc.taxRate !== undefined && doc.taxRate !== null && doc.taxRate !== '') {
+    return Number(doc.taxRate);
+  }
+  const base = Number(doc.base || 0);
+  const iva = Number(doc.iva || 0);
+  if (base > 0 && iva > 0) {
+    return Math.round((iva / base) * 100 * 100) / 100;
+  }
+  return 0;
 }
 
 /**
@@ -268,7 +286,7 @@ function generateAtsXml(company, data, year, month) {
       // Validar campos mínimos
       if (!fechaEmision) {
         log('warn', `Compra #${idx + 1} (${c.comprobante}): fechaEmision inválida, saltando`);
-        comprasNode.node.remove(); // rollback este nodo
+        det.remove();
         return;
       }
       if (!c.identificacion) {
@@ -292,23 +310,33 @@ function generateAtsXml(company, data, year, month) {
       det.ele('fechaEmision').txt(fechaEmision).up();
       det.ele('razonSocialProv').txt(xmlSafe(c.razonSocial || '', 300)).up();
 
-      // 🔧 FIX 13: distinguir baseImponible / baseImpGrav / baseImpExe / baseNoGraIva
-      //        Si el caller proporciona `taxRate` por transacción, distribuimos.
-      //        Si no, asumimos que todo es gravado al 15%.
-      const taxRate = c.taxRate !== undefined ? Number(c.taxRate) : 15;
+      // Distinguir baseImponible / baseImpGrav / baseImpExe / baseNoGraIva.
+      // Si el caller ya desglosa las bases, se respetan; si no, se infieren
+      // de la tarifa efectiva (sin asumir 15% por defecto).
+      const taxRate = inferTaxRate(c);
+      const hasBreakdown =
+        c.baseImpGrav !== undefined ||
+        c.baseImpExe !== undefined ||
+        c.baseNoGraIva !== undefined;
 
-      let baseImpGrav = 0;
-      let baseImpExe = 0;
-      let baseNoGraIva = 0;
+      let baseImpGrav = hasBreakdown ? Number(c.baseImpGrav || 0) : 0;
+      let baseImpExe = hasBreakdown ? Number(c.baseImpExe || 0) : 0;
+      let baseNoGraIva = hasBreakdown ? Number(c.baseNoGraIva || 0) : 0;
 
-      if (taxRate === 0) {
-        baseNoGraIva = base;
-      } else {
-        baseImpGrav = base;
+      if (!hasBreakdown) {
+        if (taxRate === 0) {
+          // Tarifa 0% de IVA se informa como base no gravada en el ATS
+          baseNoGraIva = base;
+        } else {
+          baseImpGrav = base;
+        }
       }
 
+      const baseImponible =
+        c.baseImponible !== undefined ? Number(c.baseImponible) : base;
+
       det.ele('baseNoGraIva').txt(num(baseNoGraIva)).up();
-      det.ele('baseImponible').txt(num(base)).up();
+      det.ele('baseImponible').txt(num(baseImponible)).up();
       det.ele('baseImpGrav').txt(num(baseImpGrav)).up();
       det.ele('baseImpExe').txt(num(baseImpExe)).up();
       det.ele('montoIce').txt(num(c.ice || 0)).up();
@@ -361,15 +389,25 @@ function generateAtsXml(company, data, year, month) {
 
       const base = Number(v.base || 0);
       const iva = Number(v.iva || 0);
-      const taxRate = v.taxRate !== undefined ? Number(v.taxRate) : 15;
+      const taxRate = inferTaxRate(v);
+      const hasBreakdown =
+        v.baseImpGrav !== undefined ||
+        v.baseImpExe !== undefined ||
+        v.baseNoGraIva !== undefined;
 
-      let baseImpGrav = 0;
-      let baseNoGraIva = 0;
-      if (taxRate === 0) {
-        baseNoGraIva = base;
-      } else {
-        baseImpGrav = base;
+      let baseImpGrav = hasBreakdown ? Number(v.baseImpGrav || 0) : 0;
+      let baseImpExe = hasBreakdown ? Number(v.baseImpExe || 0) : 0;
+      let baseNoGraIva = hasBreakdown ? Number(v.baseNoGraIva || 0) : 0;
+      if (!hasBreakdown) {
+        if (taxRate === 0) {
+          // Tarifa 0% de IVA se informa como base no gravada en el ATS
+          baseNoGraIva = base;
+        } else {
+          baseImpGrav = base;
+        }
       }
+      const baseImponible =
+        v.baseImponible !== undefined ? Number(v.baseImponible) : base;
 
       det.ele('tpIdCliente').txt(getTpIdCliente(v)).up();
       det.ele('idCliente').txt(xmlSafe(v.identificacion, 20)).up();
@@ -379,10 +417,11 @@ function generateAtsXml(company, data, year, month) {
       det.ele('tipoEmision').txt('E').up(); // E = electrónica
       det.ele('numeroComprobantes').txt(String(v.numeroComprobantes || 1)).up();
       det.ele('baseNoGraIva').txt(num(baseNoGraIva)).up();
-      det.ele('baseImponible').txt(num(base)).up();
+      det.ele('baseImponible').txt(num(baseImponible)).up();
       det.ele('baseImpGrav').txt(num(baseImpGrav)).up();
-      det.ele('montoIva').txt(num(iva)).up();
+      det.ele('baseImpExe').txt(num(baseImpExe)).up();
       det.ele('montoIce').txt(num(v.ice || 0)).up();
+      det.ele('montoIva').txt(num(iva)).up();
       // 🔧 FIX 6: retenciones recibidas de clientes (si el caller las provee)
       det.ele('valorRetIva').txt(num(v.retIva || 0)).up();
       det.ele('valorRetRenta').txt(num(v.retRenta || 0)).up();

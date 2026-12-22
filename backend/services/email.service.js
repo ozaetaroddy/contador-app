@@ -141,12 +141,15 @@ function money(n) {
 // Si un bug intenta enviar 100 veces el mismo email en poco tiempo, solo se envía 1.
 const recentSends = new Map();
 
-function shouldThrottle(to, subjectKey) {
+function isThrottled(to, subjectKey) {
   const key = `${to}|${subjectKey}`;
   const last = recentSends.get(key);
-  if (last && (Date.now() - last) < CONFIG.throttleMs) {
-    return true;
-  }
+  return !!(last && (Date.now() - last) < CONFIG.throttleMs);
+}
+
+// Solo se registra el envío cuando SMTP confirmó el envío: un fallo no bloquea reintentos.
+function markSent(to, subjectKey) {
+  const key = `${to}|${subjectKey}`;
   recentSends.set(key, Date.now());
   // Limpiar entradas viejas (>1h) para no crecer indefinidamente
   if (recentSends.size > 1000) {
@@ -155,7 +158,21 @@ function shouldThrottle(to, subjectKey) {
       if (v < cutoff) recentSends.delete(k);
     }
   }
-  return false;
+}
+
+// Valida listas de destinatarios cc/bcc y neutraliza inyección de cabeceras.
+function sanitizeAddressList(value) {
+  if (!value) return null;
+  const items = Array.isArray(value) ? value : String(value).split(',');
+  const valid = [];
+  for (const raw of items) {
+    const email = String(raw || '').trim();
+    if (!email) continue;
+    if (/[\r\n]/.test(email)) continue;
+    if (!isValidEmail(email)) continue;
+    valid.push(email);
+  }
+  return valid.length > 0 ? valid.join(', ') : null;
 }
 
 // ═══════════════════════════════════════════════════
@@ -173,10 +190,10 @@ function isTransientSmtpError(err) {
   if (typeof code === 'number' && code >= 400 && code < 500) return true;
   if (String(code).startsWith('4')) return true;
 
-  // Errores de red/conexión = temporales
+  // Errores de red/conexión = temporales.
+  // EAUTH (credenciales) y EENVELOPE (destinatario rechazado) son permanentes.
   const transientCodes = [
-    'ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'ECONNRESET',
-    'EENVELOPE', 'EAUTH', 'EDNS',
+    'ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'ECONNRESET', 'EDNS',
   ];
   if (transientCodes.includes(code)) return true;
 
@@ -231,7 +248,11 @@ async function sendEmail({ to, subject, html, text, attachments, replyTo, from, 
       log('warn', `Destinatario inválido ignorado: "${email}"`);
       continue;
     }
-    validRecipients.push(typeof r === 'string' ? email : { name: r.name || '', address: email });
+    validRecipients.push(
+      typeof r === 'string'
+        ? email
+        : { name: String(r.name || '').replace(/[\r\n]/g, '').trim(), address: email }
+    );
   }
 
   if (validRecipients.length === 0) {
@@ -243,7 +264,7 @@ async function sendEmail({ to, subject, html, text, attachments, replyTo, from, 
   const firstRecipient = typeof validRecipients[0] === 'string'
     ? validRecipients[0]
     : validRecipients[0].address;
-  if (shouldThrottle(firstRecipient, sanitizeSubject(subject))) {
+  if (isThrottled(firstRecipient, sanitizeSubject(subject))) {
     log('warn', `Email throttled (${CONFIG.throttleMs}ms) → ${firstRecipient} · ${subject}`);
     return { success: false, skipped: true, reason: 'THROTTLED' };
   }
@@ -272,8 +293,10 @@ async function sendEmail({ to, subject, html, text, attachments, replyTo, from, 
   };
 
   if (safeReplyTo) mailOptions.replyTo = safeReplyTo;
-  if (bcc || CONFIG.auditBcc) mailOptions.bcc = bcc || CONFIG.auditBcc;
-  if (cc) mailOptions.cc = cc;
+  const safeBcc = sanitizeAddressList(bcc) || sanitizeAddressList(CONFIG.auditBcc);
+  const safeCc = sanitizeAddressList(cc);
+  if (safeBcc) mailOptions.bcc = safeBcc;
+  if (safeCc) mailOptions.cc = safeCc;
 
   // 6. Envío con retry
   const maxAttempts = CONFIG.maxRetries;
@@ -282,6 +305,9 @@ async function sendEmail({ to, subject, html, text, attachments, replyTo, from, 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const info = await getTransporter().sendMail(mailOptions);
+
+      // Registrar throttle SOLO tras envío exitoso
+      markSent(firstRecipient, safeSubject);
 
       const durationMs = Date.now() - startTime;
       log('success', `Email enviado · to=${firstRecipient} · subject="${safeSubject}" · attempts=${attempt} · ${durationMs}ms · id=${info.messageId}`);

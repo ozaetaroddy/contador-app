@@ -28,7 +28,7 @@ async function getCompany(companyId) {
   const key = String(companyId);
   if (companyCache.has(key)) return companyCache.get(key);
   const company = await Company.findById(companyId)
-    .select('razonSocial ruc settings')
+    .select('razonSocial nombreComercial ruc email settings')
     .lean();
   if (company) companyCache.set(key, company);
   return company;
@@ -76,6 +76,7 @@ async function processOverdueInvoices() {
     emailsSkippedThrottle: 0,
     emailsSkippedNoEmail: 0,
     emailsSkippedDisabled: 0,
+    emailsSkippedOther: 0,
     emailErrors: 0,
     errorDetails: [],
     durationMs: 0,
@@ -96,8 +97,10 @@ async function processOverdueInvoices() {
     for await (const inv of cursor) {
       stats.scanned++;
       try {
-        // 1. Marcar como vencida si no lo está
-        if (inv.status !== 'overdue') {
+        // 1. Marcar como vencida solo si no tiene pagos parciales
+        //    (las facturas parcialmente pagadas mantienen status "partial")
+        const hasPayments = Number(inv.paidAmount || 0) > 0.01;
+        if (!hasPayments && inv.status !== 'overdue') {
           inv.status = 'overdue';
           inv.updatedBy = null; // proceso automático del sistema
           await inv.save();
@@ -126,11 +129,30 @@ async function processOverdueInvoices() {
 
         // 3. Intentar enviar email
         try {
-          await sendOverdueInvoiceEmail(inv, company);
-          inv.emailSentAt = new Date();
-          await inv.save();
-          stats.emailsSent++;
-          log('info', `Email enviado: ${inv.number} → ${inv.contact.email}`);
+          const result = await sendOverdueInvoiceEmail(inv, company);
+          if (result?.success === true) {
+            inv.emailSentAt = new Date();
+            await inv.save();
+            stats.emailsSent++;
+            log('info', `Email enviado: ${inv.number} → ${inv.contact.email}`);
+          } else if (result?.skipped) {
+            const reason = result.reason || 'SKIPPED';
+            if (reason === 'THROTTLED') stats.emailsSkippedThrottle++;
+            else if (reason === 'NO_EMAIL' || reason === 'NO_VALID_RECIPIENTS') stats.emailsSkippedNoEmail++;
+            else stats.emailsSkippedOther++;
+            log('warn', `Email omitido ${inv.number}: ${reason}`);
+          } else {
+            stats.emailErrors++;
+            const errMsg = result?.error || 'Error desconocido al enviar email';
+            if (stats.errorDetails.length < MAX_ERROR_DETAILS) {
+              stats.errorDetails.push({
+                invoice: inv.number,
+                type: 'email',
+                error: errMsg,
+              });
+            }
+            log('error', `Error email ${inv.number}: ${errMsg}`);
+          }
         } catch (emailErr) {
           stats.emailErrors++;
           if (stats.errorDetails.length < MAX_ERROR_DETAILS) {
@@ -160,7 +182,7 @@ async function processOverdueInvoices() {
       'success',
       `Proceso completado · ${stats.durationMs}ms · ` +
       `scanned=${stats.scanned} · marked=${stats.markedOverdue} · ` +
-      `emails=${stats.emailsSent} · skipped(noEmail=${stats.emailsSkippedNoEmail}, throttle=${stats.emailsSkippedThrottle}, disabled=${stats.emailsSkippedDisabled}) · ` +
+      `emails=${stats.emailsSent} · skipped(noEmail=${stats.emailsSkippedNoEmail}, throttle=${stats.emailsSkippedThrottle}, disabled=${stats.emailsSkippedDisabled}, other=${stats.emailsSkippedOther}) · ` +
       `errors=${stats.emailErrors}`
     );
 

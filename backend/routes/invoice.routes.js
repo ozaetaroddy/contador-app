@@ -13,6 +13,8 @@ const Sequence = require('../models/Sequence');
 const Product = require('../models/Product');
 const StockMovement = require('../models/StockMovement');
 const Contact = require('../models/Contact');
+const stockService = require('../services/stock.service');
+const accounting = require('../services/accounting.service');
 
 // ─── Logger ──────────────────────────────────────────
 const log = (level, msg) => {
@@ -78,6 +80,8 @@ const createSchema = Joi.object({
   tags: Joi.array().items(Joi.string().max(50)).optional(),
   deliveryDate: Joi.date().optional(),
   shippingAddress: Joi.string().allow('').max(500).optional(),
+  codSustento: Joi.string().valid('01','02','03','04','05','06','07','08','09','10','11','12','13').optional(),
+  tipoComprobante: Joi.string().valid('01','02','03','04','05','06','07','08','09','10','11','12','13').optional(),
 });
 
 const updateSchema = Joi.object({
@@ -91,6 +95,8 @@ const updateSchema = Joi.object({
   tags: Joi.array().items(Joi.string().max(50)).optional(),
   deliveryDate: Joi.date().optional(),
   shippingAddress: Joi.string().allow('').max(500).optional(),
+  codSustento: Joi.string().valid('01','02','03','04','05','06','07','08','09','10','11','12','13').optional(),
+  tipoComprobante: Joi.string().valid('01','02','03','04','05','06','07','08','09','10','11','12','13').optional(),
 }).min(1);
 
 const paymentSchema = Joi.object({
@@ -133,11 +139,9 @@ const validateItemsCoherence = (items) => {
 };
 
 // 🔧 FIX 1: usar Sequence.nextFor() + format()
-const generateInvoiceNumber = async (company, type) => {
+const generateInvoiceNumber = async (company, type, userId = null) => {
   const documentType = type === 'sale' ? 'FACTURA' : 'COMPRA';
-  const seq = await Sequence.nextFor(company, documentType, {
-    // userId se agrega en el llamador si lo tienes
-  });
+  const seq = await Sequence.nextFor(company, documentType, { userId });
   return seq.format();
 };
 
@@ -163,7 +167,7 @@ const validateContact = async (contactId, type, companyId) => {
 };
 
 // Procesar items (auto-crear productos por código si no vienen con _id)
-const processItems = async (items, companyId) => {
+const processItems = async (items, companyId, { type } = {}) => {
   const processed = [];
   for (const item of items) {
     let productId = item.product || null;
@@ -195,7 +199,9 @@ const processItems = async (items, companyId) => {
           taxRate: Number(item.taxRate) || 15,
           unit: item.unit || 'Unidad',
           type: 'product',
-          trackStock: true,
+          // Las compras ingresan inventario; las ventas sin producto previo
+          // se tratan como no inventariables para no bloquear la venta.
+          trackStock: type === 'purchase',
           stock: 0,
         });
         log('info', `Producto auto-creado desde factura: ${prod.code} - ${prod.name}`);
@@ -217,212 +223,126 @@ const processItems = async (items, companyId) => {
   return processed;
 };
 
-// 🔧 FIX 2: aplicar stock con StockMovement.recordIn/recordOut y reference.kind correcto
-const applyStock = async ({ invoice, items, companyId, userId }) => {
+// Referencia común para movimientos de una factura
+const invoiceReference = (invoice, isSale) => ({
+  kind: isSale ? 'invoice_sale' : 'invoice_purchase',
+  id: invoice._id,
+  label: invoice.number,
+  date: invoice.date,
+});
+
+// Construye las operaciones de stock a partir de los items (agrupados por producto)
+const buildInvoiceStockOps = ({ invoice, items, userId, sign = 1 }) => {
   const isSale = invoice.type === 'sale';
-  const refKind = isSale ? 'invoice_sale' : 'invoice_purchase';
-  const refBase = {
-    kind: refKind,
-    id: invoice._id,
-    label: invoice.number,
-    date: invoice.date,
-  };
+  const refBase = invoiceReference(invoice, isSale);
+  const aggregated = stockService.aggregateItemsByProduct(items);
 
-  for (const item of items) {
-    if (!item.product) continue;
-
-    const product = await Product.findOne({
-      _id: item.product,
-      company: companyId,
-      deletedAt: null,
-    });
-    if (!product || !product.trackStock) continue;
-
-    const qty = Number(item.quantity);
-    const before = product.stock;
-
-    // 🔧 FIX 7: validar stock suficiente en ventas
-    if (isSale && before < qty - 0.0001) {
-      throw new Error(
-        `Stock insuficiente para "${product.name}": disponible ${before}, solicitado ${qty}`
-      );
-    }
-
-    // signedDelta: sale → negativo, purchase → positivo
-    const signedDelta = isSale ? -qty : qty;
-    product.stock = before + signedDelta;
-
-    // Actualizar avgCost con costo promedio ponderado en compras
-    if (!isSale && item.unitPrice) {
-      const totalValue = (product.avgCost || 0) * before + Number(item.unitPrice) * qty;
-      const newAvg = product.stock > 0 ? totalValue / product.stock : Number(item.unitPrice);
-      product.avgCost = Number(newAvg.toFixed(4));
-      product.unitCost = Number(item.unitPrice);
-    }
-
-    await product.save();
-
-    // Registrar movimiento
-    const basePayload = {
-      company: companyId,
-      product,
-      quantity: Math.abs(signedDelta),
-      before,
-      unitCost: Number(item.unitPrice) || product.avgCost || 0,
-      reason: `${isSale ? 'Venta' : 'Compra'} ${invoice.number}`,
+  return aggregated.map((entry) => {
+    const signedDelta = (isSale ? -entry.quantity : entry.quantity) * sign;
+    const unitCost = Number(entry.weightedUnitCost) || 0;
+    const action = isSale ? 'Venta' : 'Compra';
+    return {
+      companyId: invoice.company,
+      productId: entry.productId,
+      delta: signedDelta,
+      type: signedDelta > 0 ? 'in' : 'out',
+      warehouse: stockService.DEFAULT_WAREHOUSE,
+      unitCost,
+      updateAvgCost: !isSale && sign > 0 && signedDelta > 0,
+      reason:
+        sign > 0
+          ? `${action} ${invoice.number}`
+          : `Reversión ${isSale ? 'venta' : 'compra'} ${invoice.number}`,
       reference: refBase,
-      warehouse: product.location || 'MATRIZ',
       userId,
+      stats: {
+        kind: isSale ? 'sale' : 'purchase',
+        quantity: entry.quantity,
+        amount: entry.quantity * unitCost,
+        sign: sign > 0 ? 1 : -1,
+      },
     };
-
-    if (signedDelta >= 0) {
-      await StockMovement.recordIn(basePayload);
-    } else {
-      await StockMovement.recordOut(basePayload);
-    }
-
-    // Actualizar stats del producto
-    if (isSale) {
-      product.recordSale(qty, qty * Number(item.unitPrice));
-    } else {
-      product.recordPurchase(qty, qty * Number(item.unitPrice));
-    }
-    await product.save();
-  }
+  });
 };
 
-// Reversar stock (para DELETE o cancel)
-const reverseStock = async ({ invoice, items, companyId, userId }) => {
-  const isSale = invoice.type === 'sale';
-  const refKind = isSale ? 'invoice_sale' : 'invoice_purchase';
-  const refBase = {
-    kind: refKind,
-    id: invoice._id,
-    label: invoice.number,
-    date: invoice.date,
-  };
+// Aplica stock de una factura (atómico por producto con rollback global)
+const applyStock = async ({ invoice, items, userId }) => {
+  const ops = buildInvoiceStockOps({ invoice, items, userId, sign: 1 });
+  if (!ops.length) return [];
+  return stockService.applyStockChanges(ops, { skipUntracked: true });
+};
 
-  for (const item of items) {
-    if (!item.product) continue;
-
-    const product = await Product.findOne({
-      _id: item.product,
-      company: companyId,
-      deletedAt: null,
-    });
-    if (!product || !product.trackStock) continue;
-
-    const qty = Number(item.quantity);
-    const before = product.stock;
-
-    // Reversal: sale → +qty, purchase → -qty
-    const signedDelta = isSale ? qty : -qty;
-
-    // Si intentas reversar una compra pero ya no hay stock, avisa
-    if (signedDelta < 0 && before < qty - 0.0001) {
-      log(
-        'warn',
-        `Reversando compra ${invoice.number} con stock insuficiente en "${product.name}" (stock: ${before}, requiere: ${qty})`
-      );
-      // No bloqueamos: se permite para trazabilidad contable
-    }
-
-    product.stock = before + signedDelta;
-    await product.save();
-
-    const basePayload = {
-      company: companyId,
-      product,
-      quantity: qty,
-      before,
-      unitCost: Number(item.unitPrice) || product.avgCost || 0,
-      reason: `Reversión ${isSale ? 'venta' : 'compra'} ${invoice.number}`,
-      reference: refBase,
-      warehouse: product.location || 'MATRIZ',
-      userId,
-    };
-
-    if (signedDelta >= 0) {
-      await StockMovement.recordIn(basePayload);
-    } else {
-      await StockMovement.recordOut(basePayload);
-    }
-  }
+// Reversa stock de una factura (para cancelar o eliminar)
+const reverseStock = async ({ invoice, items, userId }) => {
+  const ops = buildInvoiceStockOps({ invoice, items, userId, sign: -1 });
+  if (!ops.length) return [];
+  return stockService.applyStockChanges(ops, { skipUntracked: true });
 };
 
 // Aplicar delta entre 2 versiones de items (para PUT)
-const applyStockDelta = async ({ invoice, oldItems, newItems, companyId, userId }) => {
-  const sumByProduct = (items) => {
+const applyStockDelta = async ({ invoice, oldItems, newItems, userId }) => {
+  const isSale = invoice.type === 'sale';
+  const refBase = invoiceReference(invoice, isSale);
+
+  const aggregateRaw = (items) => {
     const map = new Map();
     (items || []).forEach((it) => {
-      if (!it.product) return;
-      const key = it.product.toString();
-      map.set(key, (map.get(key) || 0) + Number(it.quantity));
+      const pid = it.product?._id || it.product;
+      if (!pid) return;
+      const key = String(pid);
+      if (!mongoose.Types.ObjectId.isValid(key)) return;
+      const q = Number(it.quantity) || 0;
+      const amount = q * (Number(it.unitPrice) || 0);
+      const cur = map.get(key) || { quantity: 0, totalAmount: 0 };
+      cur.quantity += q;
+      cur.totalAmount += amount;
+      map.set(key, cur);
     });
     return map;
   };
 
-  const oldMap = sumByProduct(oldItems);
-  const newMap = sumByProduct(newItems);
+  const oldMap = aggregateRaw(oldItems);
+  const newMap = aggregateRaw(newItems);
   const allKeys = new Set([...oldMap.keys(), ...newMap.keys()]);
-
-  const isSale = invoice.type === 'sale';
-  const refKind = isSale ? 'invoice_sale' : 'invoice_purchase';
-  const refBase = {
-    kind: refKind,
-    id: invoice._id,
-    label: invoice.number,
-    date: invoice.date,
-  };
+  const ops = [];
 
   for (const key of allKeys) {
-    const oldQty = oldMap.get(key) || 0;
-    const newQty = newMap.get(key) || 0;
-    const delta = newQty - oldQty; // > 0 = más cantidad
-    if (Math.abs(delta) < 0.0001) continue;
+    const oldEntry = oldMap.get(key);
+    const newEntry = newMap.get(key);
+    const oldQty = oldEntry?.quantity || 0;
+    const newQty = newEntry?.quantity || 0;
+    const diff = Number((newQty - oldQty).toFixed(4));
+    if (Math.abs(diff) < 0.0001) continue;
 
-    const product = await Product.findOne({
-      _id: key,
-      company: companyId,
-      deletedAt: null,
-    });
-    if (!product || !product.trackStock) continue;
+    const signedDelta = isSale ? -diff : diff;
+    const priceEntry =
+      newEntry && newEntry.quantity > 0 ? newEntry : oldEntry;
+    const unitCost = priceEntry
+      ? Number((priceEntry.totalAmount / priceEntry.quantity).toFixed(4))
+      : 0;
 
-    // sale: más cantidad → menos stock (signedDelta < 0)
-    // purchase: más cantidad → más stock (signedDelta > 0)
-    const signedDelta = isSale ? -delta : delta;
-
-    if (signedDelta < 0 && product.stock < Math.abs(signedDelta) - 0.0001) {
-      throw new Error(
-        `Stock insuficiente para ajustar "${product.name}": disponible ${product.stock}, requiere ${Math.abs(signedDelta)}`
-      );
-    }
-
-    const before = product.stock;
-    product.stock = before + signedDelta;
-    await product.save();
-
-    const newItem = (newItems || []).find((it) => it.product?.toString() === key);
-    const unitCost = Number(newItem?.unitPrice) || product.avgCost || 0;
-
-    const basePayload = {
-      company: companyId,
-      product,
-      quantity: Math.abs(signedDelta),
-      before,
+    ops.push({
+      companyId: invoice.company,
+      productId: key,
+      delta: signedDelta,
+      type: signedDelta > 0 ? 'in' : 'out',
+      warehouse: stockService.DEFAULT_WAREHOUSE,
       unitCost,
+      updateAvgCost: !isSale && signedDelta > 0,
       reason: `Ajuste ${isSale ? 'venta' : 'compra'} ${invoice.number}`,
       reference: refBase,
-      warehouse: product.location || 'MATRIZ',
       userId,
-    };
-
-    if (signedDelta >= 0) {
-      await StockMovement.recordIn(basePayload);
-    } else {
-      await StockMovement.recordOut(basePayload);
-    }
+      stats: {
+        kind: isSale ? 'sale' : 'purchase',
+        quantity: Math.abs(diff),
+        amount: Math.abs(diff) * unitCost,
+        sign: diff > 0 ? 1 : -1,
+      },
+    });
   }
+
+  if (!ops.length) return [];
+  return stockService.applyStockChanges(ops, { skipUntracked: true });
 };
 
 // ═══════════════════════════════════════════════════
@@ -455,7 +375,9 @@ router.post(
       }
 
       // Procesar items (auto-crear productos)
-      const processedItems = await processItems(value.items, req.company._id);
+      const processedItems = await processItems(value.items, req.company._id, {
+        type: value.type,
+      });
 
       // Calcular totales
       const totals = calculateTotals(processedItems);
@@ -463,7 +385,7 @@ router.post(
       // Número
       let number = (value.number || '').trim();
       if (!number) {
-        number = await generateInvoiceNumber(req.company, value.type);
+        number = await generateInvoiceNumber(req.company, value.type, req.user._id);
       } else {
         const dup = await Invoice.findOne({ company: req.company._id, number });
         if (dup) {
@@ -515,6 +437,8 @@ router.post(
         tags: value.tags,
         deliveryDate: value.deliveryDate,
         shippingAddress: value.shippingAddress,
+        codSustento: value.codSustento || '01',
+        tipoComprobante: value.tipoComprobante || '01',
         buyerSnapshot,
         companySnapshot,
         sriStatus: 'pending',
@@ -522,28 +446,29 @@ router.post(
         createdBy: req.user._id,
       });
 
-      // Aplicar stock (best-effort con rollback si falla)
+      // Aplicar stock (atómico con rollback si falla alguna línea)
       try {
         await applyStock({
           invoice,
           items: processedItems,
-          companyId: req.company._id,
           userId: req.user._id,
         });
       } catch (stockErr) {
         await invoice.deleteOne().catch(() => {});
-        return res.status(400).json({ message: stockErr.message, code: 'STOCK_ERROR' });
+        const code = stockErr.code === 'INSUFFICIENT_STOCK' ? 'STOCK_ERROR' : (stockErr.code || 'STOCK_ERROR');
+        return res.status(400).json({ message: stockErr.message, code });
       }
 
-      // Asiento contable automático (silencioso si falla)
+      // Asiento contable automático
+      let accountingWarning = null;
       try {
-        const accounting = require('../services/accounting.service');
         if (value.type === 'sale' && accounting.createSaleEntry) {
-          await accounting.createSaleEntry(invoice, req.company._id);
+          await accounting.createSaleEntry(invoice, req.company._id, req.user._id);
         } else if (value.type === 'purchase' && accounting.createPurchaseEntry) {
-          await accounting.createPurchaseEntry(invoice, req.company._id);
+          await accounting.createPurchaseEntry(invoice, req.company._id, req.user._id);
         }
       } catch (e) {
+        accountingWarning = e.message;
         log('warn', `Asiento automático omitido para ${invoice.number}: ${e.message}`);
       }
 
@@ -551,9 +476,11 @@ router.post(
         'contact',
         'name tradeName taxId taxType'
       );
+      const responseBody = populated.toJSON ? populated.toJSON() : populated;
+      if (accountingWarning) responseBody.accountingWarning = accountingWarning;
 
       log('info', `Factura creada: ${number} (${value.type}) · $${totals.total}`);
-      res.status(201).json(populated);
+      res.status(201).json(responseBody);
     } catch (error) {
       if (error.code === 11000) {
         return res.status(400).json({ message: 'Ya existe una factura con ese número' });
@@ -688,7 +615,9 @@ router.put(
       let processedItems = null;
       if (value.items) {
         validateItemsCoherence(value.items);
-        processedItems = await processItems(value.items, req.company._id);
+        processedItems = await processItems(value.items, req.company._id, {
+          type: inv.type,
+        });
       }
 
       // Validar fechas
@@ -704,6 +633,7 @@ router.put(
       const allowedFields = [
         'date', 'dueDate', 'paymentMethod', 'paymentTerms',
         'notes', 'internalNotes', 'tags', 'deliveryDate', 'shippingAddress',
+        'codSustento', 'tipoComprobante',
       ];
       allowedFields.forEach((f) => {
         if (value[f] !== undefined) inv[f] = value[f];
@@ -713,7 +643,25 @@ router.put(
         const oldItems = inv.items.map((it) => ({
           product: it.product,
           quantity: it.quantity,
+          unitPrice: it.unitPrice,
         }));
+
+        // Aplicar delta de stock ANTES de guardar la factura.
+        // Si el stock falla, la factura no queda modificada; si el save falla,
+        // se revierte el movimiento de stock aplicado.
+        let appliedDelta = [];
+        try {
+          appliedDelta = await applyStockDelta({
+            invoice: inv,
+            oldItems,
+            newItems: processedItems,
+            userId: req.user._id,
+          });
+        } catch (stockErr) {
+          const code = stockErr.code === 'INSUFFICIENT_STOCK' ? 'STOCK_ERROR' : (stockErr.code || 'STOCK_ERROR');
+          return res.status(400).json({ message: stockErr.message, code });
+        }
+
         inv.items = processedItems;
 
         // Recalcular totales
@@ -723,19 +671,12 @@ router.put(
         inv.taxTotal = totals.taxTotal;
         inv.total = totals.total;
         inv.updatedBy = req.user._id;
-        await inv.save();
 
-        // Aplicar delta de stock
         try {
-          await applyStockDelta({
-            invoice: inv,
-            oldItems,
-            newItems: processedItems,
-            companyId: req.company._id,
-            userId: req.user._id,
-          });
-        } catch (stockErr) {
-          return res.status(400).json({ message: stockErr.message, code: 'STOCK_ERROR' });
+          await inv.save();
+        } catch (saveErr) {
+          await stockService.revertAppliedStock(appliedDelta);
+          throw saveErr;
         }
       } else {
         // Sin cambios de items: recalcular totales (por si acaso)
@@ -748,9 +689,23 @@ router.put(
         await inv.save();
       }
 
+      // Sincronizar asiento contable automático si cambió el valor, fecha o
+      // método de pago. Un fallo contable no revierte la factura ni el stock:
+      // se expone `accountingWarning` igual que en la creación.
+      let accountingWarning = null;
+      try {
+        await accounting.syncEntryForInvoice(inv, req.company._id, req.user._id);
+      } catch (accErr) {
+        accountingWarning = accErr.message;
+        log('warn', `Asiento contable no sincronizado para ${inv.number}: ${accErr.message}`);
+      }
+
       const populated = await Invoice.findById(inv._id).populate('contact');
+      const responseBody = populated.toJSON ? populated.toJSON() : populated;
+      if (accountingWarning) responseBody.accountingWarning = accountingWarning;
+
       log('info', `Factura actualizada: ${inv.number}`);
-      res.json(populated);
+      res.json(responseBody);
     } catch (error) {
       if (error.code === 11000) {
         return res.status(400).json({ message: 'Ya existe una factura con ese número' });
@@ -881,18 +836,52 @@ router.post(
         });
       }
 
-      await reverseStock({
-        invoice: inv,
-        items: inv.items,
-        companyId: req.company._id,
-        userId: req.user._id,
-      });
+      // Reversar stock (idempotente)
+      let appliedReversal = [];
+      if (!inv.stockReversed) {
+        try {
+          appliedReversal = await reverseStock({
+            invoice: inv,
+            items: inv.items,
+            userId: req.user._id,
+          });
+        } catch (stockErr) {
+          return res.status(400).json({
+            message: stockErr.message,
+            code: stockErr.code || 'STOCK_ERROR',
+          });
+        }
+      }
+
+      // Reversar asiento contable
+      try {
+        await accounting.reverseEntryForInvoice(
+          inv,
+          req.company._id,
+          req.user._id,
+          'Factura cancelada'
+        );
+      } catch (accErr) {
+        await stockService.revertAppliedStock(appliedReversal);
+        log('error', `Error reversando asiento de ${inv.number}: ${accErr.message}`);
+        return res.status(500).json({
+          message: 'No se pudo reversar el asiento contable de la factura',
+          code: 'ACCOUNTING_ERROR',
+        });
+      }
 
       inv.status = 'cancelled';
       inv.deletedAt = new Date();
       inv.deletedBy = req.user._id;
       inv.updatedBy = req.user._id;
-      await inv.save();
+      inv.stockReversed = true;
+      inv.stockReversedAt = new Date();
+      try {
+        await inv.save();
+      } catch (saveErr) {
+        await stockService.revertAppliedStock(appliedReversal);
+        throw saveErr;
+      }
 
       log('warn', `Factura cancelada: ${inv.number}`);
       res.json({ message: 'Factura cancelada', invoiceId: inv._id });
@@ -913,6 +902,7 @@ router.delete(
       const inv = await Invoice.findOne({
         _id: req.params.id,
         company: req.company._id,
+        deletedAt: null,
       });
       if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
 
@@ -930,18 +920,56 @@ router.delete(
         });
       }
 
-      await reverseStock({
-        invoice: inv,
-        items: inv.items,
-        companyId: req.company._id,
-        userId: req.user._id,
-      });
+      // Reversar stock (idempotente)
+      let appliedReversal = [];
+      if (!inv.stockReversed) {
+        try {
+          appliedReversal = await reverseStock({
+            invoice: inv,
+            items: inv.items,
+            userId: req.user._id,
+          });
+        } catch (stockErr) {
+          return res.status(400).json({
+            message: stockErr.message,
+            code: stockErr.code || 'STOCK_ERROR',
+          });
+        }
+      }
+
+      // Reversar asiento contable
+      try {
+        await accounting.reverseEntryForInvoice(
+          inv,
+          req.company._id,
+          req.user._id,
+          'Factura eliminada'
+        );
+      } catch (accErr) {
+        await stockService.revertAppliedStock(appliedReversal);
+        log('error', `Error reversando asiento de ${inv.number}: ${accErr.message}`);
+        return res.status(500).json({
+          message: 'No se pudo reversar el asiento contable de la factura',
+          code: 'ACCOUNTING_ERROR',
+        });
+      }
 
       if ((inv.paymentHistory || []).length > 0) {
         log(
           'warn',
           `Eliminando factura con ${inv.paymentHistory.length} pagos registrados: ${inv.number}`
         );
+      }
+
+      // Persistir la marca de reversión antes de borrar (idempotencia si falla el delete)
+      inv.stockReversed = true;
+      inv.stockReversedAt = new Date();
+      inv.updatedBy = req.user._id;
+      try {
+        await inv.save();
+      } catch (saveErr) {
+        await stockService.revertAppliedStock(appliedReversal);
+        throw saveErr;
       }
 
       await inv.deleteOne();

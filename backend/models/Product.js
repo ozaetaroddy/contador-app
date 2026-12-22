@@ -374,21 +374,32 @@ productSchema.methods.expiringLots = function (daysAhead = 30) {
  */
 productSchema.methods.adjustStock = function (delta, { warehouse = null } = {}) {
   const num = Number(delta);
-  if (isNaN(num)) throw new Error('El ajuste debe ser numérico');
+  if (!Number.isFinite(num) || num === 0) throw new Error('El ajuste debe ser numérico y distinto de cero');
 
   if (!this.trackStock) {
     throw new Error('Este producto no controla stock');
   }
 
   const before = this.stock;
-  this.stock = before + num;
+  const after = Number((before + num).toFixed(4));
+  if (after < -0.0001) {
+    throw new Error(`El ajuste dejaría stock negativo (${after})`);
+  }
+  this.stock = Math.max(0, after);
 
   // Actualizar warehouseStocks si se especifica
   if (warehouse) {
-    const idx = this.warehouseStocks.findIndex((w) => w.warehouse === warehouse);
+    const idx = (this.warehouseStocks || []).findIndex((w) => w.warehouse === warehouse);
     if (idx >= 0) {
-      this.warehouseStocks[idx].stock += num;
+      const next = Number((this.warehouseStocks[idx].stock + num).toFixed(4));
+      if (next < -0.0001) {
+        throw new Error(`El ajuste dejaría stock negativo en la bodega "${warehouse}" (${next})`);
+      }
+      this.warehouseStocks[idx].stock = Math.max(0, next);
     } else {
+      if (num < 0) {
+        throw new Error(`No hay stock en la bodega "${warehouse}" para aplicar el ajuste`);
+      }
       this.warehouseStocks.push({ warehouse, stock: num });
     }
   }

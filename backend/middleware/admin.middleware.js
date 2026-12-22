@@ -60,7 +60,9 @@ const getUserCompanyRole = (user, company, req = null) => {
   const uid = user._id.toString();
   if (company.owner?.toString() === uid) return ROLES.COMPANY_OWNER;
   const members = Array.isArray(company.members) ? company.members : [];
-  const member = members.find((m) => m.user?.toString() === uid);
+  const member = members.find(
+    (m) => m.user?.toString() === uid && m.active !== false
+  );
   return member?.role || null;
 };
 

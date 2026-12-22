@@ -35,6 +35,8 @@ const bankMovementSchema = new mongoose.Schema(
 
     // ─── Conciliación ─────────────────────────────
     reconciled: { type: Boolean, default: false, index: true },
+    // true cuando tiene matches pero aún queda un saldo sin conciliar
+    partiallyReconciled: { type: Boolean, default: false },
     reconciledAt: { type: Date },
     reconciledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
 
@@ -103,7 +105,20 @@ bankMovementSchema.pre('validate', function (next) {
 bankMovementSchema.pre('save', function (next) {
   if (Array.isArray(this.matchedInvoices)) {
     this.matchedInvoiceNumber = this.matchedInvoices[0]?.invoiceNumber || undefined;
-    this.reconciled = this.matchedInvoices.length > 0;
+    const totalMatched = this.matchedInvoices.reduce(
+      (s, m) => s + (Number(m.amount) || 0),
+      0
+    );
+    if (totalMatched > Number(this.amount || 0) + 0.01) {
+      return next(
+        new Error(
+          `La suma de los montos conciliados ($${totalMatched.toFixed(2)}) excede el monto del movimiento ($${Number(this.amount || 0).toFixed(2)})`
+        )
+      );
+    }
+    // `reconciled` solo cuando el movimiento quedó conciliado en su totalidad
+    this.reconciled = totalMatched >= Number(this.amount || 0) - 0.01 && this.matchedInvoices.length > 0;
+    this.partiallyReconciled = totalMatched > 0 && !this.reconciled;
     if (this.reconciled && !this.reconciledAt) {
       this.reconciledAt = new Date();
     }
@@ -142,16 +157,38 @@ bankMovementSchema.methods.pendingAmount = function () {
  */
 bankMovementSchema.methods.addMatch = function (invoice, amount, userId) {
   if (!invoice || !invoice._id) throw new Error('Factura inválida');
-  if (!amount || amount <= 0) throw new Error('Monto a conciliar debe ser mayor a cero');
-  if (amount > this.pendingAmount() + 0.01) {
+  const amt = Number(amount);
+  if (!Number.isFinite(amt) || amt <= 0) {
+    throw new Error('Monto a conciliar debe ser mayor a cero');
+  }
+  if (invoice.company && this.company && String(invoice.company) !== String(this.company)) {
+    throw new Error('La factura pertenece a otra empresa');
+  }
+  if (invoice.deletedAt) throw new Error('La factura está eliminada');
+  if (['cancelled', 'paid', 'returned'].includes(invoice.status)) {
+    throw new Error(`La factura está en estado "${invoice.status}" y no acepta conciliación`);
+  }
+  if (['cancelled', 'returned'].includes(invoice.sriStatus)) {
+    throw new Error(`La factura tiene estado SRI "${invoice.sriStatus}" y no acepta conciliación`);
+  }
+  if (amt > this.pendingAmount() + 0.01) {
     throw new Error(
-      `El monto $${amount} excede lo pendiente ($${this.pendingAmount().toFixed(2)})`
+      `El monto $${amt} excede lo pendiente del movimiento ($${this.pendingAmount().toFixed(2)})`
+    );
+  }
+  const invPending = Math.max(
+    0,
+    Number(invoice.total || 0) - Number(invoice.paidAmount || 0)
+  );
+  if (amt > invPending + 0.01) {
+    throw new Error(
+      `El monto $${amt} excede lo pendiente de la factura ${invoice.number || ''} ($${invPending.toFixed(2)})`
     );
   }
   this.matchedInvoices.push({
     invoice: invoice._id,
     invoiceNumber: invoice.number,
-    amount,
+    amount: amt,
     matchedAt: new Date(),
   });
   if (userId) this.reconciledBy = userId;

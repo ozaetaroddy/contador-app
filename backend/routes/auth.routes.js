@@ -8,6 +8,7 @@ const User = require('../models/User');
 const Company = require('../models/Company');
 const { protect, signToken } = require('../middleware/auth.middleware');
 const { requireAdmin } = require('../middleware/admin.middleware');
+const { sendPasswordResetEmail } = require('../services/email.service');
 
 // ─── Helpers ────────────────────────────────────────
 const log = (level, msg) => {
@@ -18,9 +19,8 @@ const log = (level, msg) => {
 const shortId = (id) => String(id || '').slice(-6);
 
 const getClientIp = (req) => {
-  const xf = req.headers['x-forwarded-for'];
-  if (typeof xf === 'string' && xf.length > 0) return xf.split(',')[0].trim();
-  return req.ip || req.connection?.remoteAddress || 'unknown';
+  const ip = req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
+  return String(ip).replace(/^::ffff:/, '');
 };
 
 // ─── Esquemas de validación ─────────────────────────
@@ -177,7 +177,10 @@ router.post('/login', async (req, res, next) => {
 
     // Empresas a las que tiene acceso (para que el frontend pueda elegir)
     const companies = await Company.find({
-      $or: [{ owner: user._id }, { 'members.user': user._id }],
+      $or: [
+        { owner: user._id },
+        { members: { $elemMatch: { user: user._id, active: { $ne: false } } } },
+      ],
       active: true,
       deletedAt: null,
     })
@@ -261,7 +264,11 @@ router.put('/me', protect, async (req, res, next) => {
       // Verificar acceso
       const company = await Company.findOne({
         _id: companyId,
-        $or: [{ owner: req.user._id }, { 'members.user': req.user._id }],
+        deletedAt: null,
+        $or: [
+          { owner: req.user._id },
+          { members: { $elemMatch: { user: req.user._id, active: { $ne: false } } } },
+        ],
       });
       if (!company) {
         return res.status(403).json({ message: 'No tienes acceso a esa empresa' });
@@ -431,10 +438,14 @@ router.post('/forgot-password', async (req, res, next) => {
     const { error, value } = forgotPasswordSchema.validate(req.body);
     if (error) return res.status(400).json({ message: error.details[0].message });
 
-    const user = await User.findOne({ email: value.email.toLowerCase() });
+    const user = await User.findOne({
+      email: value.email.toLowerCase().trim(),
+      deletedAt: null,
+      active: { $ne: false },
+    });
 
     // Siempre responder 200 para no revelar si el email existe
-    if (!user || user.active === false) {
+    if (!user) {
       return res.json({
         message: 'Si el correo existe, recibirás instrucciones para restablecer tu contraseña.',
       });
@@ -443,14 +454,33 @@ router.post('/forgot-password', async (req, res, next) => {
     const rawToken = user.createPasswordResetToken();
     await user.save({ validateBeforeSave: false });
 
-    // TODO: enviar email con `rawToken` al usuario.
-    // Por ahora lo devolvemos en desarrollo para que el admin pueda probarlo.
-    const isDev = process.env.NODE_ENV !== 'production';
-    log('info', `Reset password solicitado para ${user.email}`);
+    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/+$/, '');
+    const resetUrl = `${frontendUrl}/reset-password/${rawToken}`;
+
+    let emailResult = null;
+    try {
+      emailResult = await sendPasswordResetEmail(user, rawToken, resetUrl);
+    } catch (mailErr) {
+      log('error', `Error enviando email de reset a ${user.email}: ${mailErr.message}`);
+    }
+
+    if (emailResult && emailResult.success === false) {
+      log(
+        'warn',
+        `Email de reset no enviado a ${user.email}: ${emailResult.reason || emailResult.error || 'desconocido'}`
+      );
+    } else {
+      log('info', `Reset password solicitado para ${user.email}`);
+    }
+
+    // Únicamente si se habilita explícitamente en entornos no productivos
+    const exposeDevToken =
+      process.env.EXPOSE_DEV_RESET_TOKEN === 'true' &&
+      process.env.NODE_ENV !== 'production';
 
     res.json({
       message: 'Si el correo existe, recibirás instrucciones para restablecer tu contraseña.',
-      ...(isDev ? { devToken: rawToken } : {}),
+      ...(exposeDevToken ? { devToken: rawToken } : {}),
     });
   } catch (error) { next(error); }
 });

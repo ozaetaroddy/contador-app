@@ -14,6 +14,7 @@ const JournalEntry = require('../models/JournalEntry');
 const Product = require('../models/Product');
 const Account = require('../models/Account');
 const Company = require('../models/Company');
+const { lineBase } = require('../utils/sri-tax');
 
 // Servicios opcionales (pueden no existir aún)
 let generateAtsXml, generateReportPdf, generateExcel;
@@ -76,7 +77,11 @@ const invoiceFilter = (companyId, { type, from, to } = {}) => {
 };
 
 const retentionFilter = (companyId, { from, to } = {}) => {
-  const filter = { company: companyId, deletedAt: null };
+  const filter = {
+    company: companyId,
+    deletedAt: null,
+    sriStatus: { $ne: 'cancelled' },
+  };
   if (from || to) {
     filter.date = {};
     if (from) filter.date.$gte = from;
@@ -126,6 +131,98 @@ const validateDateRange = (req, res) => {
   return value;
 };
 
+// Construye una línea de detalle ATS a partir de una factura (venta o compra).
+// Envía el desglose de bases por tarifa y el tipo de identificación del contacto.
+const buildAtsInvoiceLine = (inv) => {
+  const items = inv.items || [];
+  const netBase = Number(
+    ((inv.subtotal || 0) - (inv.discountTotal || 0)).toFixed(2)
+  );
+  let baseImpGrav = 0;
+  let baseImpExe = 0;
+  let baseNoGraIva = 0;
+
+  if (items.length > 0) {
+    items.forEach((it) => {
+      const base = lineBase(it);
+      const rate = Number(it.taxRate ?? 0);
+      if (rate > 0) baseImpGrav += base;
+      else baseNoGraIva += base;
+    });
+    baseImpGrav = Number(baseImpGrav.toFixed(2));
+    baseNoGraIva = Number(baseNoGraIva.toFixed(2));
+  } else if ((inv.taxTotal || 0) > 0) {
+    baseImpGrav = netBase;
+  } else {
+    baseNoGraIva = netBase;
+  }
+
+  return {
+    fecha: inv.date,
+    comprobante: inv.number,
+    identificacion: inv.contact?.taxId || null,
+    razonSocial: inv.contact?.name || inv.contact?.tradeName || null,
+    taxType: inv.contact?.taxType || undefined,
+    base: netBase,
+    baseImponible: netBase,
+    baseImpGrav,
+    baseImpExe,
+    baseNoGraIva,
+    iva: inv.taxTotal,
+    total: inv.total,
+    autorizacion: inv.numeroAutorizacion || null,
+    codSustento: inv.codSustento || '01',
+    tipoComprobante: inv.tipoComprobante || '01',
+  };
+};
+
+// Agrupa las retenciones de renta de un comprobante de retención en los
+// casilleros que exige el ATS (detalleCompras). Los campos del ATS se
+// asignan según la tarifa efectiva de cada línea de renta.
+const ATS_RENT_FIELDS = [
+  'retBien10',
+  'retServ20',
+  'retBienes',
+  'retServ50',
+  'retServicios',
+  'retServ100',
+];
+
+const emptyAtsRetentionFields = () =>
+  ATS_RENT_FIELDS.reduce((acc, key) => {
+    acc[key] = 0;
+    return acc;
+  }, {});
+
+const mapRetentionToAtsFields = (retention) => {
+  const result = emptyAtsRetentionFields();
+
+  for (const r of retention.rentRetentions || []) {
+    const valor = Number(r.valor) || 0;
+    const pct = Number(r.porcentaje) || 0;
+    if (pct > 0 && pct <= 1.5) result.retBienes += valor;
+    else if (pct > 1.5 && pct <= 2.5) result.retServicios += valor;
+    else if (pct > 2.5 && pct <= 5.5) result.retServ50 += valor;
+    else result.retServ100 += valor;
+  }
+
+  return {
+    retBien10: Number(result.retBien10.toFixed(2)),
+    retServ20: Number(result.retServ20.toFixed(2)),
+    retBienes: Number(result.retBienes.toFixed(2)),
+    retServ50: Number(result.retServ50.toFixed(2)),
+    retServicios: Number(result.retServicios.toFixed(2)),
+    retServ100: Number(result.retServ100.toFixed(2)),
+  };
+};
+
+const addRetentionFields = (line, fields) => {
+  ATS_RENT_FIELDS.forEach((key) => {
+    line[key] = Number((Number(line[key] || 0) + Number(fields[key] || 0)).toFixed(2));
+  });
+  return line;
+};
+
 // ═══════════════════════════════════════════════════
 // ATS (Anexo Transaccional Simplificado)
 // ═══════════════════════════════════════════════════
@@ -141,26 +238,28 @@ router.get('/ats', async (req, res, next) => {
     const retFilter = retentionFilter(req.company._id, { from, to });
 
     const [sales, purchases, retentions] = await Promise.all([
-      Invoice.find(saleFilter).populate('contact', 'name taxId tradeName').lean(),
-      Invoice.find(purchaseFilter).populate('contact', 'name taxId tradeName').lean(),
-      Retention.find(retFilter).populate('contact', 'name taxId tradeName').lean(),
+      Invoice.find(saleFilter).populate('contact', 'name taxId tradeName taxType').lean(),
+      Invoice.find(purchaseFilter).populate('contact', 'name taxId tradeName taxType').lean(),
+      Retention.find(retFilter).populate('contact', 'name taxId tradeName taxType').lean(),
     ]);
 
     const sum = (arr, fn) => arr.reduce((s, x) => s + (fn(x) || 0), 0);
+    const salesLines = sales.map(buildAtsInvoiceLine);
+    const purchaseLines = purchases.map(buildAtsInvoiceLine);
 
     const summary = {
       periodo: `${v.year}-${String(v.month).padStart(2, '0')}`,
       ventas: {
-        count: sales.length,
-        baseImponible: Number(sum(sales, (i) => i.subtotal).toFixed(2)),
-        iva: Number(sum(sales, (i) => i.taxTotal).toFixed(2)),
-        total: Number(sum(sales, (i) => i.total).toFixed(2)),
+        count: salesLines.length,
+        baseImponible: Number(sum(salesLines, (l) => l.base).toFixed(2)),
+        iva: Number(sum(salesLines, (l) => l.iva).toFixed(2)),
+        total: Number(sum(salesLines, (l) => l.total).toFixed(2)),
       },
       compras: {
-        count: purchases.length,
-        baseImponible: Number(sum(purchases, (i) => i.subtotal).toFixed(2)),
-        iva: Number(sum(purchases, (i) => i.taxTotal).toFixed(2)),
-        total: Number(sum(purchases, (i) => i.total).toFixed(2)),
+        count: purchaseLines.length,
+        baseImponible: Number(sum(purchaseLines, (l) => l.base).toFixed(2)),
+        iva: Number(sum(purchaseLines, (l) => l.iva).toFixed(2)),
+        total: Number(sum(purchaseLines, (l) => l.total).toFixed(2)),
       },
       retenciones: {
         count: retentions.length,
@@ -174,26 +273,8 @@ router.get('/ats', async (req, res, next) => {
         ),
       },
       detalle: {
-        ventas: sales.map((i) => ({
-          fecha: i.date,
-          comprobante: i.number,
-          identificacion: i.contact?.taxId || null,
-          razonSocial: i.contact?.name || null,
-          base: i.subtotal,
-          iva: i.taxTotal,
-          total: i.total,
-          autorizacion: i.numeroAutorizacion || null,
-        })),
-        compras: purchases.map((i) => ({
-          fecha: i.date,
-          comprobante: i.number,
-          identificacion: i.contact?.taxId || null,
-          razonSocial: i.contact?.name || null,
-          base: i.subtotal,
-          iva: i.taxTotal,
-          total: i.total,
-          autorizacion: i.numeroAutorizacion || null,
-        })),
+        ventas: salesLines,
+        compras: purchaseLines,
         // 🔧 FIX 23: incluir retenciones en el detalle
         retenciones: retentions.map((r) => ({
           fecha: r.date,
@@ -228,32 +309,57 @@ router.get('/ats/xml', async (req, res, next) => {
 
     const [sales, purchases, retentions, company] = await Promise.all([
       Invoice.find(invoiceFilter(req.company._id, { type: 'sale', from, to }))
-        .populate('contact', 'name taxId tradeName').lean(),
+        .populate('contact', 'name taxId tradeName taxType').lean(),
       Invoice.find(invoiceFilter(req.company._id, { type: 'purchase', from, to }))
-        .populate('contact', 'name taxId tradeName').lean(),
+        .populate('contact', 'name taxId tradeName taxType').lean(),
       Retention.find(retentionFilter(req.company._id, { from, to }))
-        .populate('contact', 'name taxId tradeName').lean(),
+        .populate('contact', 'name taxId tradeName taxType').lean(),
       Company.findById(req.company._id).lean(),
     ]);
 
     const sum = (arr, fn) => arr.reduce((s, x) => s + (fn(x) || 0), 0);
 
+    // Agrupar retenciones emitidas por la empresa por factura de compra/sustento,
+    // para informar los casilleros de retención en cada detalleCompras del ATS.
+    const retentionByInvoice = new Map();
+    const retentionBySustento = new Map();
+    const mergeRetentionFields = (map, key, fields) => {
+      if (!key) return;
+      const current = map.get(key) || emptyAtsRetentionFields();
+      ATS_RENT_FIELDS.forEach((field) => {
+        current[field] = Number(
+          (current[field] + Number(fields[field] || 0)).toFixed(2)
+        );
+      });
+      map.set(key, current);
+    };
+
+    for (const r of retentions) {
+      const fields = mapRetentionToAtsFields(r);
+      if (r.invoice) {
+        mergeRetentionFields(retentionByInvoice, String(r.invoice), fields);
+      }
+      if (r.sustento?.numero) {
+        mergeRetentionFields(retentionBySustento, r.sustento.numero, fields);
+      }
+    }
+
+    const salesLines = sales.map(buildAtsInvoiceLine);
+    const purchaseLines = purchases.map((inv) => {
+      const line = buildAtsInvoiceLine(inv);
+      const fields =
+        retentionByInvoice.get(String(inv._id)) ||
+        retentionBySustento.get(inv.number);
+      if (fields) addRetentionFields(line, fields);
+      return line;
+    });
+
     const data = {
-      ventas: { total: sum(sales, (i) => i.total) },
-      compras: { total: sum(purchases, (i) => i.total) },
+      ventas: { total: sum(salesLines, (l) => l.total) },
+      compras: { total: sum(purchaseLines, (l) => l.total) },
       detalle: {
-        ventas: sales.map((i) => ({
-          fecha: i.date, comprobante: i.number,
-          identificacion: i.contact?.taxId || null, razonSocial: i.contact?.name || null,
-          base: i.subtotal, iva: i.taxTotal, total: i.total,
-          autorizacion: i.numeroAutorizacion || null,
-        })),
-        compras: purchases.map((i) => ({
-          fecha: i.date, comprobante: i.number,
-          identificacion: i.contact?.taxId || null, razonSocial: i.contact?.name || null,
-          base: i.subtotal, iva: i.taxTotal, total: i.total,
-          autorizacion: i.numeroAutorizacion || null,
-        })),
+        ventas: salesLines,
+        compras: purchaseLines,
       },
     };
 
@@ -777,7 +883,15 @@ router.get('/invoices/excel', async (req, res, next) => {
       'Estado SRI': i.sriStatus,
     }));
 
-    const buffer = generateExcel(rows, type === 'sale' ? 'Ventas' : 'Compras');
+    const invoiceColumns = [
+      'Número', 'Tipo', 'Fecha', 'Contacto', 'RUC/Cédula', 'Subtotal',
+      'IVA', 'Total', 'Pagado', 'Pendiente', 'Estado', 'Estado SRI',
+    ].map((k) => ({ key: k, header: k }));
+
+    const buffer = generateExcel(rows, type === 'sale' ? 'Ventas' : 'Compras', {
+      allowEmpty: true,
+      columns: invoiceColumns,
+    });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Length', buffer.length);
     res.setHeader('Content-Disposition',
@@ -813,7 +927,15 @@ router.get('/inventory/excel', async (req, res, next) => {
       'Activo': p.active !== false ? 'Sí' : 'No',
     }));
 
-    const buffer = generateExcel(rows, 'Inventario');
+    const inventoryColumns = [
+      'Código', 'Nombre', 'Categoría', 'Unidad', 'Stock', 'Stock mínimo',
+      'Costo promedio', 'Precio venta', 'Valor inventario', 'Activo',
+    ].map((k) => ({ key: k, header: k }));
+
+    const buffer = generateExcel(rows, 'Inventario', {
+      allowEmpty: true,
+      columns: inventoryColumns,
+    });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Length', buffer.length);
     res.setHeader('Content-Disposition', `attachment; filename="inventario-${Date.now()}.xlsx"`);
@@ -849,7 +971,15 @@ router.get('/retentions/excel', async (req, res, next) => {
       'Total retenido': r.totalRetenido,
     }));
 
-    const buffer = generateExcel(rows, 'Retenciones');
+    const retentionColumns = [
+      'Número', 'Fecha', 'Proveedor', 'RUC', 'Sustento', 'Renta', 'IVA',
+      'Total retenido',
+    ].map((k) => ({ key: k, header: k }));
+
+    const buffer = generateExcel(rows, 'Retenciones', {
+      allowEmpty: true,
+      columns: retentionColumns,
+    });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Length', buffer.length);
     res.setHeader('Content-Disposition',
