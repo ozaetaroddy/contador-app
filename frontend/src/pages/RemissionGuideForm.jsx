@@ -563,6 +563,14 @@ export default function RemissionGuideForm() {
               showLot
               disabled={locked}
               addLabel="Agregar ítem"
+              onProductCreated={(product) => {
+                if (!product?._id) return;
+                setProducts((prev) =>
+                  prev.some((p) => String(p._id) === String(product._id))
+                    ? prev
+                    : [...prev, product]
+                );
+              }}
             />
             <div className="mt-16">
               <TotalsBox items={items} extraRows={[{ label: 'Peso total (kg)', value: items.reduce((s, it) => s + (Number(it.weight) || 0), 0).toFixed(2) }]} />

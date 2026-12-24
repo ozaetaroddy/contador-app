@@ -102,6 +102,7 @@ const remissionGuideRoutes = require('./routes/remission-guide.routes');
 const { startCronJobs, processOverdueInvoices } = require('./services/cron.service');
 const { protect } = require('./middleware/auth.middleware');
 const { requireAdmin } = require('./middleware/admin.middleware');
+const { sanitizeRequest } = require('./utils/security');
 
 // ═══════════════════════════════════════════════════
 // App
@@ -118,7 +119,11 @@ app.set('trust proxy', 1);
 // ─── 2. Request ID (para trazabilidad) ───────────────
 // 🔧 FIX 5: cada request tiene un ID único, propagado al cliente
 app.use((req, res, next) => {
-  req.id = req.headers['x-request-id'] || crypto.randomUUID();
+  const incoming = req.headers['x-request-id'];
+  req.id =
+    typeof incoming === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(incoming)
+      ? incoming
+      : crypto.randomUUID();
   res.setHeader('X-Request-Id', req.id);
   next();
 });
@@ -217,10 +222,29 @@ const loginLimiter = rateLimit({
 });
 app.use('/api/auth/login', loginLimiter);
 
+// Limiter para recuperación de contraseña (evita enumeración/spam de correos)
+const recoveryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: {
+    message: 'Demasiados intentos de recuperación. Espera 15 minutos.',
+    code: 'RATE_LIMIT_RECOVERY',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use('/api/auth/forgot-password', recoveryLimiter);
+app.use('/api/auth/reset-password', recoveryLimiter);
+
 // ─── 7. Body parser ──────────────────────────────────
 // 🔧 FIX 2: bump a 1MB para payloads de facturas complejas
+// Query parser simple: evita objetos anidados (?status[$ne]=x) en req.query.
+app.set('query parser', 'simple');
 app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+// Sanitiza body/query/params: elimina operadores NoSQL ($, .) y claves de
+// prototype pollution antes de llegar a los handlers.
+app.use(sanitizeRequest);
 
 // ─── 8. Health checks ────────────────────────────────
 // 🔧 FIX 8: health con info útil para monitoring
@@ -265,7 +289,7 @@ app.get('/', (req, res) => {
     name: 'ContadorApp API',
     version: '1.0.0',
     developer: 'Roddy Ismael Ozaeta Cedeno',
-    ruc: '1314899178',
+    ruc: '1314899178001',
     company: "Ozaeta's Electronics",
     year: 2027,
     status: 'online',

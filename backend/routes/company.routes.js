@@ -8,6 +8,7 @@ const Invoice = require('../models/Invoice');
 const Contact = require('../models/Contact');
 const Product = require('../models/Product');
 const User = require('../models/User');
+const { safeRegex } = require('../utils/security');
 
 const { protect } = require('../middleware/auth.middleware');
 const { requireCompany } = require('../middleware/company.middleware');
@@ -160,12 +161,9 @@ router.get('/', async (req, res, next) => {
     const filter = { deletedAt: null, $and: [ownershipFilter] };
     if (active !== undefined) filter.active = active === 'true';
     if (search) {
+      const regex = safeRegex(search);
       filter.$and.push({
-        $or: [
-          { razonSocial: { $regex: search, $options: 'i' } },
-          { nombreComercial: { $regex: search, $options: 'i' } },
-          { ruc: { $regex: search, $options: 'i' } },
-        ],
+        $or: [{ razonSocial: regex }, { nombreComercial: regex }, { ruc: regex }],
       });
     }
 

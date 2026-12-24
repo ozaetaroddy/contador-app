@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import api, { errorMessage } from '../api/client';
 import { useToast } from '../context/ToastContext';
@@ -7,7 +7,7 @@ import {
 } from './ui';
 import { PRODUCT_TYPES, PRODUCT_UNITS } from '../lib/format';
 
-const emptyForm = () => ({
+const emptyForm = (overrides = {}) => ({
   code: '',
   name: '',
   type: 'product',
@@ -44,6 +44,7 @@ const emptyForm = () => ({
   active: true,
   isFeatured: false,
   publishedInCatalog: false,
+  ...overrides,
 });
 
 const fromProduct = (p) => ({
@@ -86,7 +87,14 @@ const fromProduct = (p) => ({
   publishedInCatalog: Boolean(p.publishedInCatalog),
 });
 
-export default function ProductFormModal({ open, onClose, product, categories = [], onSaved }) {
+export default function ProductFormModal({
+  open,
+  onClose,
+  product,
+  categories = [],
+  onSaved,
+  defaults,
+}) {
   const toast = useToast();
   const isEdit = Boolean(product?._id);
   const [form, setForm] = useState(emptyForm());
@@ -94,10 +102,12 @@ export default function ProductFormModal({ open, onClose, product, categories = 
   const [error, setError] = useState('');
   const [codeCheck, setCodeCheck] = useState(null);
   const [checking, setChecking] = useState(false);
+  const defaultsRef = useRef(defaults);
+  defaultsRef.current = defaults;
 
   useEffect(() => {
     if (!open) return;
-    setForm(product?._id ? fromProduct(product) : emptyForm());
+    setForm(product?._id ? fromProduct(product) : emptyForm(defaultsRef.current || {}));
     setError('');
     setCodeCheck(null);
   }, [open, product]);

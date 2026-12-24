@@ -162,7 +162,7 @@ function generateReportPdf(title, subtitle, sections, options = {}) {
           Title: safeTitle,
           Author: options.author || appName,
           Subject: safeSubtitle || safeTitle,
-          Creator: `${appName} v1.0 · Roddy Ismael Ozaeta Cedeno · RUC: 1314899178 · Ozaeta's Electronics · 2027`,
+          Creator: `${appName} v1.0 · Roddy Ismael Ozaeta Cedeno · RUC: 1314899178001 · Ozaeta's Electronics · 2027`,
           Keywords: 'reporte, contabilidad, SRI',
           CreationDate: new Date(),
         },
@@ -485,7 +485,7 @@ function generateReportPdf(title, subtitle, sections, options = {}) {
       const generatedAt = formatDate(new Date());
 
       const footerText = options.footerText
-        || "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178 · Ozaeta's Electronics · 2027";
+        || "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178001 · Ozaeta's Electronics · 2027";
 
       for (let i = 0; i < range.count; i++) {
         doc.switchToPage(i + range.start);

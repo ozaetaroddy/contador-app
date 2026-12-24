@@ -345,6 +345,12 @@ router.post(
       const content = req.file.buffer.toString('utf-8');
       const lines = content.split(/\r?\n/).filter((l) => l.trim());
 
+      if (lines.length > 5001) {
+        return res.status(400).json({
+          message: 'El CSV excede el máximo de 5000 filas por importación',
+          code: 'CSV_TOO_LARGE',
+        });
+      }
       if (lines.length < 2) {
         return res.status(400).json({
           message: 'El CSV debe tener al menos una fila de datos',

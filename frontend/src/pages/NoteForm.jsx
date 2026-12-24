@@ -360,6 +360,14 @@ export default function NoteForm({ kind = 'credit' }) {
               products={isEdit ? [] : products}
               showUnit={isCredit}
               disabled={editLocked}
+              onProductCreated={(product) => {
+                if (!product?._id) return;
+                setProducts((prev) =>
+                  prev.some((p) => String(p._id) === String(product._id))
+                    ? prev
+                    : [...prev, product]
+                );
+              }}
             />
             <div className="mt-16">
               <TotalsBox items={items} />

@@ -6,6 +6,7 @@ const crypto = require('crypto');
 
 const User = require('../models/User');
 const Company = require('../models/Company');
+const { safeRegex } = require('../utils/security');
 const { protect, signToken } = require('../middleware/auth.middleware');
 const { requireAdmin } = require('../middleware/admin.middleware');
 const { sendPasswordResetEmail } = require('../services/email.service');
@@ -594,10 +595,8 @@ router.get('/users', protect, requireAdmin, async (req, res, next) => {
     if (role) filter.role = role;
     if (active !== undefined) filter.active = active === 'true';
     if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-      ];
+      const regex = safeRegex(search);
+      filter.$or = [{ name: regex }, { email: regex }];
     }
 
     const pageNum = Math.max(1, parseInt(page) || 1);

@@ -120,6 +120,9 @@ export default function InvoiceForm({ type = 'sale' }) {
   const totals = useMemo(() => computeItemTotals(items), [items]);
 
   const addDefaultProduct = (product) => {
+    const linePrice = isPurchase
+      ? Number(product.unitCost) || Number(product.lastCost) || Number(product.price) || 0
+      : Number(product.price) || 0;
     setItems((prev) => [
       ...prev.filter((it) => it.description || Number(it.unitPrice) > 0 || Number(it.quantity) !== 1),
       emptyItem({
@@ -127,10 +130,17 @@ export default function InvoiceForm({ type = 'sale' }) {
         productCode: product.code || '',
         description: product.name,
         unit: product.unit || 'Unidad',
-        unitPrice: product.price ?? 0,
+        unitPrice: linePrice,
         taxRate: product.taxRate ?? 15,
       }),
     ]);
+  };
+
+  const handleProductCreated = (product) => {
+    if (!product?._id) return;
+    setProducts((prev) =>
+      prev.some((p) => String(p._id) === String(product._id)) ? prev : [...prev, product]
+    );
   };
 
   const submit = async (e) => {
@@ -144,9 +154,20 @@ export default function InvoiceForm({ type = 'sale' }) {
       setError('Indica la fecha de emisión.');
       return;
     }
-    const cleanItems = stripLineKeys(items).filter(
-      (it) => String(it.description || '').trim() && Number(it.quantity) > 0
-    );
+    // Enviar solo los campos que acepta la API de facturas (sin weight,
+    // lotNumber ni expiryDate, que son propios de guías de remisión).
+    const cleanItems = stripLineKeys(items)
+      .filter((it) => String(it.description || '').trim() && Number(it.quantity) > 0)
+      .map((it) => ({
+        product: it.product || undefined,
+        productCode: (it.productCode || '').trim() || undefined,
+        description: String(it.description || '').trim(),
+        unit: it.unit || 'Unidad',
+        quantity: Number(it.quantity),
+        unitPrice: Number(it.unitPrice) || 0,
+        discount: Number(it.discount) || 0,
+        taxRate: Number(it.taxRate) || 0,
+      }));
     if (!isEdit || !isPurchase) {
       if (cleanItems.length === 0) {
         setError('Agrega al menos una línea con descripción y cantidad mayor a cero.');
@@ -340,6 +361,14 @@ export default function InvoiceForm({ type = 'sale' }) {
               onChange={setItems}
               products={itemsLocked ? [] : products}
               disabled={itemsLocked}
+              priceField={isPurchase ? 'unitCost' : 'price'}
+              priceLabel={isPurchase ? 'Costo unitario' : 'Precio unitario'}
+              onProductCreated={handleProductCreated}
+              productPlaceholder={
+                isPurchase
+                  ? 'Seleccionar o crear producto a inventariar…'
+                  : 'Seleccionar o crear producto…'
+              }
             />
             <div className="mt-16">
               <TotalsBox items={items} />

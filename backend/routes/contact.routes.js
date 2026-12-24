@@ -9,6 +9,7 @@ const { requireCompanyRole } = require('../middleware/admin.middleware');
 
 const Contact = require('../models/Contact');
 const Invoice = require('../models/Invoice');
+const { safeRegex } = require('../utils/security');
 
 // ─── Carga dinámica de modelos opcionales ──────────────
 // Permite validar dependencias aunque el usuario no haya creado
@@ -181,7 +182,7 @@ router.get('/', async (req, res, next) => {
     if (active !== undefined) filter.active = active === 'true';
 
     if (search) {
-      const regex = { $regex: search, $options: 'i' };
+      const regex = safeRegex(search);
       filter.$or = [
         { name: regex },
         { tradeName: regex },

@@ -70,7 +70,9 @@ const extractToken = (req) => {
 // ─── Verificar y decodificar el JWT con distinción de errores ─
 const verifyToken = (token) => {
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      algorithms: ['HS256'],
+    });
     return { decoded };
   } catch (err) {
     if (err instanceof jwt.TokenExpiredError) {
@@ -261,7 +263,10 @@ const signToken = (userId, options = {}) => {
   return jwt.sign(
     { id: userId.toString() },
     process.env.JWT_SECRET,
-    { expiresIn: options.expiresIn || process.env.JWT_EXPIRES_IN || '7d' }
+    {
+      algorithm: 'HS256',
+      expiresIn: options.expiresIn || process.env.JWT_EXPIRES_IN || '7d',
+    }
   );
 };
 

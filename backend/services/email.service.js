@@ -29,7 +29,7 @@ const CONFIG = {
   // App info
   appName: 'ContadorApp',
   appDeveloper: 'Roddy Ismael Ozaeta Cedeno',
-  appDeveloperRUC: '1314899178',
+  appDeveloperRUC: '1314899178001',
   appCompany: "Ozaeta's Electronics",
   appYear: '2027',
 };

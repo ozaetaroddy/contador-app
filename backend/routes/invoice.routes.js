@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Joi = require('joi');
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 
 const { protect } = require('../middleware/auth.middleware');
@@ -64,6 +65,11 @@ const itemSchema = Joi.object({
   unitPrice: Joi.number().min(0).required(),
   discount: Joi.number().min(0).default(0),
   taxRate: Joi.number().min(0).max(100).default(15),
+  // Campos opcionales que envía el editor de líneas (no se persisten en la
+  // factura; se aceptan por compatibilidad con clientes existentes).
+  weight: Joi.number().min(0).optional(),
+  lotNumber: Joi.string().allow('').max(50).optional(),
+  expiryDate: Joi.date().allow(null, '').optional(),
 });
 
 const createSchema = Joi.object({
@@ -166,54 +172,110 @@ const validateContact = async (contactId, type, companyId) => {
   return contact;
 };
 
-// Procesar items (auto-crear productos por código si no vienen con _id)
-const processItems = async (items, companyId, { type } = {}) => {
+// Genera un código de producto único y válido para líneas libres.
+const generateAutoProductCode = () =>
+  `AUTO-${Date.now().toString(36).toUpperCase()}-${crypto
+    .randomBytes(2)
+    .toString('hex')
+    .toUpperCase()}`;
+
+// Procesar items: garantiza que CADA línea quede respaldada por un producto
+// inventariable. Si viene `product` se valida; si viene `productCode` se
+// busca; y si la línea es libre se crea automáticamente un producto con
+// control de stock para que compras y ventas muevan inventario.
+const processItems = async (
+  items,
+  companyId,
+  { type, autoCreate = true, createdProductIds = null, userId = null } = {}
+) => {
   const processed = [];
   for (const item of items) {
     let productId = item.product || null;
+    let productCode = (item.productCode || '').trim();
+    let prodDoc = null;
 
     if (productId) {
       if (!mongoose.Types.ObjectId.isValid(productId)) {
         throw new Error(`ID de producto inválido: ${productId}`);
       }
-      const exists = await Product.exists({
+      prodDoc = await Product.findOne({
         _id: productId,
         company: companyId,
         deletedAt: null,
       });
-      if (!exists) throw new Error(`Producto no encontrado: ${productId}`);
-    } else if (item.productCode && item.productCode.trim()) {
-      let prod = await Product.findOne({
-        company: companyId,
-        code: item.productCode.trim(),
-        deletedAt: null,
-      });
-      if (!prod) {
-        prod = await Product.create({
+      if (!prodDoc) throw new Error(`Producto no encontrado: ${productId}`);
+      if (!productCode) productCode = prodDoc.code;
+    } else {
+      if (productCode) {
+        prodDoc = await Product.findOne({
           company: companyId,
-          code: item.productCode.trim(),
-          name: item.description,
-          price: Number(item.unitPrice),
-          unitCost: Number(item.unitPrice),
-          avgCost: Number(item.unitPrice),
-          taxRate: Number(item.taxRate) || 15,
+          code: productCode,
+          deletedAt: null,
+        });
+      }
+      if (!prodDoc && autoCreate) {
+        const code = productCode || generateAutoProductCode();
+        const unitPrice = Number(item.unitPrice) || 0;
+        // En ventas, una línea libre sin stock previo se auto-crea con stock
+        // inicial igual a la cantidad vendida para poder registrar la salida
+        // (la venta deja el producto en 0 y con su movimiento auditado).
+        const initialStock =
+          type === 'sale' ? Math.max(0, Number(item.quantity) || 0) : 0;
+        const warehouse = stockService.DEFAULT_WAREHOUSE;
+        const createData = {
+          company: companyId,
+          code,
+          name: String(item.description || 'Producto').trim().slice(0, 200),
+          price: unitPrice,
+          unitCost: type === 'purchase' ? unitPrice : 0,
+          avgCost: type === 'purchase' ? unitPrice : 0,
+          taxRate: Number.isFinite(Number(item.taxRate)) ? Number(item.taxRate) : 15,
           unit: item.unit || 'Unidad',
           type: 'product',
-          // Las compras ingresan inventario; las ventas sin producto previo
-          // se tratan como no inventariables para no bloquear la venta.
-          trackStock: type === 'purchase',
-          stock: 0,
-        });
-        log('info', `Producto auto-creado desde factura: ${prod.code} - ${prod.name}`);
+          trackStock: true,
+          stock: initialStock,
+          warehouseStocks:
+            initialStock > 0 ? [{ warehouse, stock: initialStock }] : [],
+        };
+        if (userId) createData.createdBy = userId;
+        prodDoc = await Product.create(createData);
+        if (Array.isArray(createdProductIds)) createdProductIds.push(prodDoc._id);
+        if (initialStock > 0) {
+          await StockMovement.create({
+            company: companyId,
+            product: prodDoc._id,
+            productCode: prodDoc.code,
+            productName: prodDoc.name,
+            productUnit: prodDoc.unit,
+            unit: prodDoc.unit,
+            type: 'initial',
+            quantity: initialStock,
+            before: 0,
+            after: initialStock,
+            delta: initialStock,
+            unitCost: 0,
+            reason: 'Stock inicial (producto auto-creado desde factura de venta)',
+            reference: {
+              kind: 'initial',
+              id: prodDoc._id,
+              label: prodDoc.code,
+              date: prodDoc.createdAt,
+            },
+            warehouse,
+            createdBy: userId || undefined,
+          });
+        }
+        log('info', `Producto auto-creado desde factura (${type}): ${prodDoc.code} - ${prodDoc.name}`);
       }
-      productId = prod._id;
+      productId = prodDoc?._id || null;
+      if (prodDoc && !productCode) productCode = prodDoc.code;
     }
 
     processed.push({
       product: productId || undefined,
-      productCode: item.productCode || undefined,
+      productCode: productCode || undefined,
       description: item.description,
-      unit: item.unit || 'Unidad',
+      unit: item.unit || prodDoc?.unit || 'Unidad',
       quantity: Number(item.quantity),
       unitPrice: Number(item.unitPrice),
       discount: Number(item.discount) || 0,
@@ -221,6 +283,19 @@ const processItems = async (items, companyId, { type } = {}) => {
     });
   }
   return processed;
+};
+
+// Limpia productos auto-creados si la factura no llegó a guardarse.
+const cleanupCreatedProducts = async (ids, companyId) => {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  await StockMovement.deleteMany({
+    company: companyId,
+    product: { $in: ids },
+  }).catch(() => {});
+  await Product.deleteMany({
+    _id: { $in: ids },
+    company: companyId,
+  }).catch(() => {});
 };
 
 // Referencia común para movimientos de una factura
@@ -354,6 +429,8 @@ router.post(
   createLimiter,
   audit('Crear factura'),
   async (req, res, next) => {
+    const createdProductIds = [];
+    let invoicePersisted = false;
     try {
       const { error, value } = createSchema.validate(req.body, { abortEarly: false });
       if (error) {
@@ -374,9 +451,11 @@ router.post(
         });
       }
 
-      // Procesar items (auto-crear productos)
+      // Procesar items (auto-crear productos inventariables para líneas libres)
       const processedItems = await processItems(value.items, req.company._id, {
         type: value.type,
+        createdProductIds,
+        userId: req.user._id,
       });
 
       // Calcular totales
@@ -389,6 +468,7 @@ router.post(
       } else {
         const dup = await Invoice.findOne({ company: req.company._id, number });
         if (dup) {
+          await cleanupCreatedProducts(createdProductIds, req.company._id);
           return res.status(400).json({
             message: `Ya existe una factura con el número ${number}`,
             code: 'DUPLICATE_NUMBER',
@@ -445,6 +525,7 @@ router.post(
         status: 'draft',
         createdBy: req.user._id,
       });
+      invoicePersisted = true;
 
       // Aplicar stock (atómico con rollback si falla alguna línea)
       try {
@@ -455,6 +536,7 @@ router.post(
         });
       } catch (stockErr) {
         await invoice.deleteOne().catch(() => {});
+        await cleanupCreatedProducts(createdProductIds, req.company._id);
         const code = stockErr.code === 'INSUFFICIENT_STOCK' ? 'STOCK_ERROR' : (stockErr.code || 'STOCK_ERROR');
         return res.status(400).json({ message: stockErr.message, code });
       }
@@ -482,6 +564,9 @@ router.post(
       log('info', `Factura creada: ${number} (${value.type}) · $${totals.total}`);
       res.status(201).json(responseBody);
     } catch (error) {
+      if (!invoicePersisted) {
+        await cleanupCreatedProducts(createdProductIds, req.company._id);
+      }
       if (error.code === 11000) {
         return res.status(400).json({ message: 'Ya existe una factura con ese número' });
       }
@@ -615,8 +700,11 @@ router.put(
       let processedItems = null;
       if (value.items) {
         validateItemsCoherence(value.items);
+        // En actualizaciones no se auto-crean productos por líneas libres
+        // (preserva facturas legacy); los productos nuevos se eligen por ID.
         processedItems = await processItems(value.items, req.company._id, {
           type: inv.type,
+          autoCreate: false,
         });
       }
 

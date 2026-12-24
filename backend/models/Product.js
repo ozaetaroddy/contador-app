@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { safeRegex } = require('../utils/security');
 
 // ─── Constantes ──────────────────────────────────────
 const PRODUCT_TYPES = {
@@ -448,7 +449,7 @@ productSchema.statics.search = function (companyId, { search, category, type, ac
     filter.trackStock = true;
   }
   if (search) {
-    const regex = { $regex: search, $options: 'i' };
+    const regex = safeRegex(search);
     filter.$or = [
       { name: regex },
       { code: regex },

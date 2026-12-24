@@ -469,7 +469,7 @@ function generateCreditNoteRide(creditNote, company) {
         // Crédito del desarrollador
         doc.fontSize(6.5).font('Helvetica').fillColor(COLORS.subtle)
           .text(
-            "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178 · Ozaeta's Electronics · 2027",
+            "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178001 · Ozaeta's Electronics · 2027",
             40, footerY + 22,
             { width: pageWidth, align: 'center' }
           );

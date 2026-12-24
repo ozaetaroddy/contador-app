@@ -1,19 +1,23 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  ChevronDown, Plus, Trash2, Search, X, UserPlus, Package, ShieldCheck,
+  Plus, Trash2, Package, ShieldCheck,
 } from 'lucide-react';
 import { Button, Field, IconButton, Input, Select } from './ui';
+import ProductPicker from './ProductPicker';
+import SearchableSelect from './SearchableSelect';
 import { UNITS, money, number as fmtNumber } from '../lib/format';
+
+export { SearchableSelect };
 
 export const CREATOR = {
   name: 'Roddy Ismael Ozaeta Cedeno',
-  ruc: '1314899178',
+  ruc: '1314899178001',
   company: "Ozaeta's Electronics",
   year: '2027',
 };
 
 export const CREATOR_FOOTER =
-  "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178 · Ozaeta's Electronics · 2027";
+  "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178001 · Ozaeta's Electronics · 2027";
 
 export function CreatorFooter({ compact = false }) {
   return (
@@ -47,176 +51,6 @@ export function FormSection({ title, description, children, className }) {
       {title && <div className="form-section-title">{title}</div>}
       {description && <div className="form-section-desc">{description}</div>}
       {children}
-    </div>
-  );
-}
-
-export function SearchableSelect({
-  value,
-  onChange,
-  options = [],
-  placeholder = 'Seleccionar…',
-  emptyText = 'Sin resultados',
-  loading = false,
-  disabled = false,
-  error,
-  clearable = false,
-  onCreate,
-  createLabel = 'Crear nuevo',
-  ariaLabel,
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const wrapRef = useRef(null);
-
-  const selected = options.find((o) => String(o.value) === String(value)) || null;
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDown = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [open]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter((o) =>
-      `${o.label || ''} ${o.sublabel || ''} ${o.search || ''}`.toLowerCase().includes(q)
-    );
-  }, [options, query]);
-
-  const select = (opt) => {
-    onChange?.(opt.value, opt);
-    setOpen(false);
-    setQuery('');
-  };
-
-  return (
-    <div ref={wrapRef} style={{ position: 'relative' }}>
-      <button
-        type="button"
-        className={`select ${error ? 'error' : ''}`}
-        aria-label={ariaLabel}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
-        style={{
-          width: '100%',
-          textAlign: 'left',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          cursor: disabled ? 'not-allowed' : 'pointer',
-          opacity: disabled ? 0.65 : 1,
-        }}
-      >
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {selected ? (
-            <>
-              {selected.label}
-              {selected.sublabel && (
-                <span className="tertiary small"> · {selected.sublabel}</span>
-              )}
-            </>
-          ) : (
-            <span className="tertiary">{loading ? 'Cargando…' : placeholder}</span>
-          )}
-        </span>
-        <span className="row gap-8" style={{ flexShrink: 0 }}>
-          {clearable && selected && (
-            <X
-              size={14}
-              onClick={(e) => {
-                e.stopPropagation();
-                onChange?.('', null);
-              }}
-            />
-          )}
-          <ChevronDown size={15} style={{ opacity: 0.6 }} />
-        </span>
-      </button>
-
-      {open && (
-        <div
-          className="card"
-          role="listbox"
-          style={{
-            position: 'absolute',
-            zIndex: 90,
-            top: 'calc(100% + 4px)',
-            left: 0,
-            right: 0,
-            maxHeight: 320,
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            boxShadow: 'var(--shadow-lg)',
-            padding: 6,
-          }}
-        >
-          <div className="input-affix" style={{ marginBottom: 6 }}>
-            <Search size={14} />
-            <input
-              autoFocus
-              className="input input-sm"
-              placeholder="Buscar…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-          <div style={{ overflowY: 'auto', maxHeight: 250 }}>
-            {filtered.length === 0 ? (
-              <div className="small muted center" style={{ padding: '14px 8px' }}>
-                {emptyText}
-              </div>
-            ) : (
-              filtered.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="option"
-                  aria-selected={String(opt.value) === String(value)}
-                  className="kv-row"
-                  onClick={() => select(opt)}
-                  style={{
-                    width: '100%',
-                    border: 0,
-                    background:
-                      String(opt.value) === String(value) ? 'var(--accent-soft)' : 'transparent',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    padding: '8px 9px',
-                    borderRadius: 8,
-                  }}
-                >
-                  <span className="label" style={{ minWidth: 0 }}>
-                    <span className="strong" style={{ color: 'var(--text)', fontSize: 12.5 }}>
-                      {opt.label}
-                    </span>
-                    {opt.sublabel && (
-                      <span className="sub" style={{ display: 'block' }}>{opt.sublabel}</span>
-                    )}
-                  </span>
-                  {opt.badge && <span className="value">{opt.badge}</span>}
-                </button>
-              ))
-            )}
-          </div>
-          {onCreate && (
-            <>
-              <div className="divider" style={{ margin: '6px 0' }} />
-              <Button variant="ghost" size="sm" icon={UserPlus} onClick={() => { setOpen(false); onCreate(query); }}>
-                {createLabel}
-              </Button>
-            </>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -324,7 +158,20 @@ export function LineItemsEditor({
   addLabel = 'Agregar línea',
   disabled = false,
   emptyHint = 'Agrega al menos una línea con descripción, cantidad y precio.',
+  priceField = 'price',
+  allowCreateProduct = true,
+  onProductCreated,
+  productPlaceholder = 'Seleccionar o crear producto…',
 }) {
+  const [extraProducts, setExtraProducts] = useState([]);
+  const allProducts = useMemo(() => {
+    const list = [...products];
+    extraProducts.forEach((p) => {
+      if (p?._id && !list.some((x) => String(x._id) === String(p._id))) list.push(p);
+    });
+    return list;
+  }, [products, extraProducts]);
+
   const update = (key, patch) => {
     onChange(items.map((it) => (it._key === key ? { ...it, ...patch } : it)));
   };
@@ -334,10 +181,22 @@ export function LineItemsEditor({
   };
   const add = () => onChange([...items, emptyItem()]);
 
-  const chooseProduct = (key, productId) => {
-    const product = products.find((p) => String(p._id) === String(productId));
+  const priceForProduct = (product) => {
+    if (!product) return 0;
+    if (priceField === 'unitCost') {
+      return (
+        Number(product.unitCost) ||
+        Number(product.lastCost) ||
+        Number(product.price) ||
+        0
+      );
+    }
+    return Number(product.price || 0) || 0;
+  };
+
+  const applyProduct = (key, product) => {
     if (!product) {
-      update(key, { product: '' });
+      update(key, { product: '', productCode: '' });
       return;
     }
     update(key, {
@@ -345,9 +204,37 @@ export function LineItemsEditor({
       productCode: product.code || '',
       description: product.name || '',
       unit: product.unit || 'Unidad',
-      unitPrice: Number(product.price || 0),
+      unitPrice: priceForProduct(product),
       taxRate: Number(product.taxRate ?? 15),
     });
+  };
+
+  const handleProductCreated = (key, product) => {
+    if (!product?._id) return;
+    setExtraProducts((prev) => [...prev, product]);
+    onProductCreated?.(product);
+    applyProduct(key, product);
+  };
+
+  const suggestCode = () =>
+    `P-${Date.now().toString(36).toUpperCase().slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
+
+  const createDefaultsForLine = (it) => {
+    const isPurchaseLine = priceField === 'unitCost';
+    const qty = Number(it.quantity) || 1;
+    return {
+      code: suggestCode(),
+      name: it.description || '',
+      type: 'product',
+      unit: it.unit || 'Unidad',
+      price: isPurchaseLine ? 0 : Number(it.unitPrice) || 0,
+      unitCost: isPurchaseLine ? Number(it.unitPrice) || 0 : 0,
+      taxRate: Number(it.taxRate ?? 15),
+      trackStock: true,
+      // Al crear un producto desde una venta, el stock inicial coincide con
+      // la cantidad vendida para que la factura pueda descontar inventario.
+      stock: isPurchaseLine ? 0 : qty,
+    };
   };
 
   return (
@@ -356,7 +243,7 @@ export function LineItemsEditor({
         <table className="table item-editor-table">
           <thead>
             <tr>
-              {products.length > 0 && <th style={{ minWidth: 150 }}>Producto</th>}
+              <th style={{ minWidth: 180 }}>Producto</th>
               <th style={{ minWidth: 200 }}>{descriptionLabel}</th>
               <th style={{ minWidth: 86 }}>Cantidad</th>
               {showUnit && <th style={{ minWidth: 104 }}>Unidad</th>}
@@ -375,23 +262,36 @@ export function LineItemsEditor({
               const total = lineBase(it) + (showTax ? lineBase(it) * (Number(it.taxRate || 0) / 100) : 0);
               return (
                 <tr key={it._key || idx}>
-                  {products.length > 0 && (
-                    <td>
+                  <td>
+                    {allowCreateProduct ? (
+                      <ProductPicker
+                        value={it.product || ''}
+                        products={allProducts}
+                        onSelect={(product) => applyProduct(it._key, product)}
+                        onCreated={(product) => handleProductCreated(it._key, product)}
+                        createDefaults={createDefaultsForLine(it)}
+                        disabled={disabled}
+                        placeholder={productPlaceholder}
+                      />
+                    ) : (
                       <Select
                         value={it.product || ''}
-                        onChange={(e) => chooseProduct(it._key, e.target.value)}
+                        onChange={(e) => {
+                          const product = allProducts.find((p) => String(p._id) === String(e.target.value));
+                          applyProduct(it._key, product || null);
+                        }}
                         disabled={disabled}
                         aria-label="Producto"
                       >
                         <option value="">— Libre —</option>
-                        {products.map((p) => (
+                        {allProducts.map((p) => (
                           <option key={p._id} value={p._id}>
                             {p.code} · {p.name}
                           </option>
                         ))}
                       </Select>
-                    </td>
-                  )}
+                    )}
+                  </td>
                   <td>
                     <Input
                       value={it.description || ''}
@@ -512,6 +412,11 @@ export function LineItemsEditor({
           {addLabel}
         </Button>
       </div>
+      {allowCreateProduct && !disabled && (
+        <div className="xsmall muted mt-8">
+          Cada línea queda vinculada a un producto del inventario. Usa el selector para elegir uno existente o crear uno nuevo; si dejas la línea sin producto, se crea automáticamente con control de stock.
+        </div>
+      )}
     </div>
   );
 }

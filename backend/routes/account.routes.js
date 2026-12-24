@@ -9,6 +9,7 @@ const { requireCompanyRole } = require('../middleware/admin.middleware');
 
 const Account = require('../models/Account');
 const JournalEntry = require('../models/JournalEntry');
+const { safeRegex } = require('../utils/security');
 
 router.use(protect);
 router.use(requireCompany);
@@ -335,7 +336,7 @@ router.get('/', async (req, res, next) => {
     if (isPostable !== undefined) filter.isPostable = isPostable === 'true';
     if (isSystem !== undefined) filter.isSystem = isSystem === 'true';
     if (search) {
-      const regex = { $regex: search, $options: 'i' };
+      const regex = safeRegex(search);
       filter.$or = [{ code: regex }, { name: regex }];
     }
 

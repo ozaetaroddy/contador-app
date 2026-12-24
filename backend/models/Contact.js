@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { safeRegex } = require('../utils/security');
 
 // ─── Constantes SRI ──────────────────────────────────
 const TAX_TYPES = {
@@ -366,7 +367,7 @@ contactSchema.statics.search = function (companyId, { search, type, category, ac
   if (active !== undefined) filter.active = active;
 
   if (search) {
-    const regex = { $regex: search, $options: 'i' };
+    const regex = safeRegex(search);
     filter.$or = [
       { name: regex },
       { tradeName: regex },

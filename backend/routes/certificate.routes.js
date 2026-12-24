@@ -122,6 +122,24 @@ const handleUpload = (fieldName) => (req, res, next) => {
   });
 };
 
+// ─── Validación de archivo PKCS#12 ───────────────────
+// Verifica presencia y firma DER (SEQUENCE 0x30) antes de parsear con forge.
+const validateP12File = (req, res, next) => {
+  if (!req.file || !Buffer.isBuffer(req.file.buffer) || req.file.buffer.length < 4) {
+    return res.status(400).json({
+      message: 'No se ha subido un archivo .p12 válido',
+      code: 'MISSING_FILE',
+    });
+  }
+  if (req.file.buffer[0] !== 0x30) {
+    return res.status(400).json({
+      message: 'El archivo no es un certificado PKCS#12 válido',
+      code: 'INVALID_P12_FILE',
+    });
+  }
+  next();
+};
+
 // ─── Validación simple del body ─────────────────────
 const validatePasswordField = (req, res, next) => {
   const { p12Password } = req.body;
@@ -151,6 +169,7 @@ router.post(
   requireCompanyRole('admin'),
   uploadLimiter,
   handleUpload('p12'),
+  validateP12File,
   validatePasswordField,
   async (req, res, next) => {
     log('info', `[${shortId(req.company._id)}] Subiendo certificado por ${req.user.email}`);
