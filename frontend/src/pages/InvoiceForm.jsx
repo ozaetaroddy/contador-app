@@ -1,0 +1,401 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Save, X, AlertTriangle } from 'lucide-react';
+import api, { errorMessage } from '../api/client';
+import { useCompany } from '../context/CompanyContext';
+import { useToast } from '../context/ToastContext';
+import {
+  Alert, Button, Card, CardBody, Field, Input, PageHeader, Select, Spinner, Textarea,
+} from '../components/ui';
+import ContactPicker from '../components/ContactPicker';
+import {
+  LineItemsEditor, TotalsBox, computeItemTotals, emptyItem, stripLineKeys,
+} from '../components/shared';
+import {
+  PAYMENT_METHODS, dateInput, todayISO,
+} from '../lib/format';
+
+const SUSTENTO_CODES = [
+  { value: '01', label: '01 – Factura' },
+  { value: '02', label: '02 – Nota de venta' },
+  { value: '03', label: '03 – Liquidación de compra' },
+  { value: '04', label: '04 – Nota de crédito' },
+  { value: '05', label: '05 – Nota de débito' },
+  { value: '09', label: '09 – Recibo de caja' },
+  { value: '10', label: '10 – Ticket' },
+  { value: '11', label: '11 – Recibo de ingresos' },
+  { value: '12', label: '12 – Documento del exterior' },
+  { value: '13', label: '13 – Comprobante de pago del exterior' },
+];
+
+export default function InvoiceForm({ type = 'sale' }) {
+  const isPurchase = type === 'purchase';
+  const navigate = useNavigate();
+  const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const isEdit = Boolean(id);
+  const { activeCompany } = useCompany();
+  const toast = useToast();
+
+  const [loading, setLoading] = useState(isEdit);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [products, setProducts] = useState([]);
+  const [original, setOriginal] = useState(null);
+  const [form, setForm] = useState({
+    date: todayISO(),
+    dueDate: '',
+    contact: '',
+    paymentMethod: 'cash',
+    paymentTerms: 0,
+    notes: '',
+    internalNotes: '',
+    tags: '',
+    deliveryDate: '',
+    shippingAddress: '',
+    codSustento: '01',
+    tipoComprobante: '01',
+  });
+  const [items, setItems] = useState([emptyItem()]);
+
+  useEffect(() => {
+    if (isEdit) return;
+    const contactId = searchParams.get('contacto');
+    if (contactId) setForm((p) => ({ ...p, contact: contactId }));
+  }, [isEdit, searchParams]);
+
+  const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
+
+  useEffect(() => {
+    api.get('/products', { params: { limit: 500, active: 'true' } })
+      .then(({ data }) => setProducts(data?.data || []))
+      .catch(() => {});
+  }, [activeCompany?._id]);
+
+  useEffect(() => {
+    if (!isEdit) return;
+    let alive = true;
+    setLoading(true);
+    api.get(`/invoices/${id}`)
+      .then(({ data }) => {
+        if (!alive) return;
+        setOriginal(data);
+        setForm({
+          date: dateInput(data.date),
+          dueDate: dateInput(data.dueDate),
+          contact: data.contact?._id || data.contact || '',
+          paymentMethod: data.paymentMethod || 'cash',
+          paymentTerms: data.paymentTerms || 0,
+          notes: data.notes || '',
+          internalNotes: data.internalNotes || '',
+          tags: (data.tags || []).join(', '),
+          deliveryDate: dateInput(data.deliveryDate),
+          shippingAddress: data.shippingAddress || '',
+          codSustento: data.codSustento || '01',
+          tipoComprobante: data.tipoComprobante || '01',
+        });
+        setItems(
+          (data.items || []).map((it, idx) => ({
+            ...emptyItem({
+              product: it.product?._id || it.product || '',
+              productCode: it.productCode || '',
+              description: it.description || '',
+              unit: it.unit || 'Unidad',
+              quantity: it.quantity ?? 1,
+              unitPrice: it.unitPrice ?? 0,
+              discount: it.discount ?? 0,
+              taxRate: it.taxRate ?? 15,
+            }),
+            _key: `existing-${idx}`,
+          }))
+        );
+      })
+      .catch((err) => alive && setError(errorMessage(err)))
+      .finally(() => alive && setLoading(false));
+    return () => { alive = false; };
+  }, [id, isEdit]);
+
+  const locked = isEdit && (['authorized', 'sent', 'cancelled'].includes(original?.status) || ['authorized', 'sent', 'cancelled'].includes(original?.sriStatus));
+  const itemsLocked = locked || (isEdit && isPurchase);
+  const totals = useMemo(() => computeItemTotals(items), [items]);
+
+  const addDefaultProduct = (product) => {
+    setItems((prev) => [
+      ...prev.filter((it) => it.description || Number(it.unitPrice) > 0 || Number(it.quantity) !== 1),
+      emptyItem({
+        product: product._id,
+        productCode: product.code || '',
+        description: product.name,
+        unit: product.unit || 'Unidad',
+        unitPrice: product.price ?? 0,
+        taxRate: product.taxRate ?? 15,
+      }),
+    ]);
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!form.contact) {
+      setError('Selecciona un contacto (cliente o proveedor) para el comprobante.');
+      return;
+    }
+    if (!form.date) {
+      setError('Indica la fecha de emisión.');
+      return;
+    }
+    const cleanItems = stripLineKeys(items).filter(
+      (it) => String(it.description || '').trim() && Number(it.quantity) > 0
+    );
+    if (!isEdit || !isPurchase) {
+      if (cleanItems.length === 0) {
+        setError('Agrega al menos una línea con descripción y cantidad mayor a cero.');
+        return;
+      }
+    }
+    if (cleanItems.some((it) => Number(it.unitPrice) < 0)) {
+      setError('El precio unitario no puede ser negativo.');
+      return;
+    }
+    if (form.dueDate && form.dueDate < form.date) {
+      setError('La fecha de vencimiento no puede ser anterior a la fecha de emisión.');
+      return;
+    }
+
+    const payload = {
+      date: form.date,
+      dueDate: form.dueDate || undefined,
+      paymentMethod: form.paymentMethod,
+      paymentTerms: Number(form.paymentTerms) || 0,
+      notes: form.notes.trim(),
+      internalNotes: form.internalNotes.trim(),
+      tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
+      deliveryDate: form.deliveryDate || undefined,
+      shippingAddress: form.shippingAddress.trim(),
+      codSustento: form.codSustento,
+      tipoComprobante: form.tipoComprobante,
+    };
+    if (!isEdit) {
+      payload.type = type;
+      payload.contact = form.contact;
+      payload.items = cleanItems;
+    } else if (!isPurchase) {
+      // En ventas se pueden editar los ítems mientras la factura siga editable.
+      payload.items = cleanItems;
+    }
+
+    setSaving(true);
+    try {
+      let saved;
+      if (isEdit) {
+        const { data } = await api.put(`/invoices/${id}`, payload);
+        saved = data;
+        toast.success('Factura actualizada correctamente.');
+      } else {
+        const { data } = await api.post('/invoices', payload);
+        saved = data;
+        toast.success(
+          isPurchase
+            ? 'Factura de compra registrada correctamente.'
+            : 'Factura de venta creada en borrador. Ya puedes emitirla al SRI.'
+        );
+      }
+      if (saved?.accountingWarning) {
+        toast.info(`Aviso contable: ${saved.accountingWarning}`);
+      }
+      navigate(`${isPurchase ? '/compras' : '/facturas'}/${saved._id}`, { replace: true });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <>
+        <PageHeader title={isEdit ? 'Editar factura' : isPurchase ? 'Registrar factura de compra' : 'Nueva factura de venta'} />
+        <div className="loading-inline"><Spinner /> Cargando comprobante…</div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={isEdit ? `Editar factura ${original?.number || ''}` : isPurchase ? 'Registrar factura de compra' : 'Nueva factura de venta'}
+        subtitle={
+          isPurchase
+            ? 'Ingresa los datos del comprobante recibido de tu proveedor. El IVA de compras se registra como crédito tributario.'
+            : 'Completa los datos del cliente, los ítems y las condiciones de pago. La factura se guarda como borrador hasta que la emitas al SRI.'
+        }
+        onBack={() => navigate(isPurchase ? '/compras' : '/facturas')}
+        backLabel="Volver a facturas"
+      />
+
+      {locked && (
+        <Alert tone="warning" icon={AlertTriangle} title="Esta factura ya no se puede editar" style={{ marginBottom: 14 }}>
+          {original?.sriStatus === 'authorized'
+            ? 'La factura está autorizada por el SRI. Para corregirla debes emitir una nota de crédito.'
+            : 'El comprobante fue enviado al SRI o está anulado. Solo puedes consultarlo.'}
+        </Alert>
+      )}
+      {error && <Alert tone="danger" style={{ marginBottom: 14 }}>{error}</Alert>}
+
+      <form onSubmit={submit} noValidate>
+        <Card style={{ marginBottom: 16 }}>
+          <CardBody>
+            <div className="form-section-title">Datos generales</div>
+            <div className="form-section-desc">
+              Identifican el comprobante y al tercero. La numeración se asigna automáticamente con el establecimiento y punto de emisión de la empresa.
+            </div>
+            <div className="form-grid">
+              <Field
+                label={isPurchase ? 'Proveedor' : 'Cliente'}
+                required
+                hint={
+                  isPurchase
+                    ? 'Proveedor que emitió la factura de compra. Si no existe, créalo aquí mismo.'
+                    : 'Persona o empresa que recibe la factura. Su RUC/cédula y datos se copian al XML del SRI.'
+                }
+              >
+                <ContactPicker
+                  value={form.contact}
+                  onChange={(v) => set('contact', v)}
+                  role={isPurchase ? 'supplier' : 'client'}
+                  disabled={locked || isEdit}
+                />
+              </Field>
+              <Field
+                label="Fecha de emisión"
+                required
+                hint="Fecha en que se emite el comprobante. El SRI admite fechas desde 10 años atrás hasta un mes adelante."
+              >
+                <Input type="date" value={form.date} onChange={(e) => set('date', e.target.value)} max={todayISO()} disabled={locked} />
+              </Field>
+              <Field
+                label="Fecha de vencimiento"
+                optional
+                hint="Fecha límite para el pago. Si el pago es inmediato puedes dejarla vacía. No puede ser anterior a la emisión."
+              >
+                <Input type="date" value={form.dueDate} min={form.date || undefined} onChange={(e) => set('dueDate', e.target.value)} disabled={locked} />
+              </Field>
+              <Field
+                label="Forma de pago"
+                hint="Cómo se cancela el comprobante: efectivo, transferencia, tarjeta, crédito (plazo), cheque u otro."
+              >
+                <Select value={form.paymentMethod} onChange={(e) => set('paymentMethod', e.target.value)} disabled={locked}>
+                  {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </Select>
+              </Field>
+              <Field
+                label="Días de crédito"
+                hint="Plazo en días cuando la forma de pago es crédito (0 = pago inmediato). Ayuda a calcular vencimientos y cartera."
+              >
+                <Input
+                  type="number"
+                  min="0"
+                  max="365"
+                  value={form.paymentTerms}
+                  onChange={(e) => set('paymentTerms', e.target.value)}
+                  disabled={locked}
+                />
+              </Field>
+              <Field
+                label="Etiquetas"
+                optional
+                hint="Palabras clave separadas por coma para clasificar y filtrar el comprobante (ej. proyecto, sucursal, importación)."
+              >
+                <Input value={form.tags} onChange={(e) => set('tags', e.target.value)} placeholder="proyecto, sucursal" disabled={locked} />
+              </Field>
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card style={{ marginBottom: 16 }}>
+          <CardBody>
+            <div className="form-section-title">Ítems / detalle</div>
+            <div className="form-section-desc">
+              {isPurchase
+                ? 'Detalla los bienes o servicios recibidos. El IVA de cada línea se usa para el crédito tributario y el ATS.'
+                : 'Detalla cada bien o servicio vendido. Puedes vincular un producto para completar código, unidad, precio y tarifa de IVA.'}
+            </div>
+            {itemsLocked && isEdit && isPurchase && (
+              <Alert tone="info" style={{ marginBottom: 12 }}>
+                En facturas de compra los ítems quedan bloqueados al momento de registrarlos, porque afectan el costo promedio del inventario.
+              </Alert>
+            )}
+            {products.length > 0 && !itemsLocked && (
+              <div className="row gap-8 mb-12" style={{ flexWrap: 'wrap' }}>
+                <span className="small muted">Agregar rápido desde catálogo:</span>
+                {products.slice(0, 5).map((p) => (
+                  <Button key={p._id} variant="secondary" size="sm" onClick={() => addDefaultProduct(p)}>
+                    + {p.name.slice(0, 28)}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <LineItemsEditor
+              items={items}
+              onChange={setItems}
+              products={itemsLocked ? [] : products}
+              disabled={itemsLocked}
+            />
+            <div className="mt-16">
+              <TotalsBox items={items} />
+            </div>
+            {totals.subtotal > 0 && (
+              <div className="xsmall muted mt-8" style={{ textAlign: 'right' }}>
+                El servidor recalcula los totales al guardar para coincidir con el XML del SRI.
+              </div>
+            )}
+          </CardBody>
+        </Card>
+
+        <Card style={{ marginBottom: 16 }}>
+          <CardBody>
+            <div className="form-section-title">Envío, notas y datos SRI</div>
+            <div className="form-section-desc">
+              Información opcional de entrega y trazabilidad. CodSustento y TipoComprobante se usan en el ATS de compras.
+            </div>
+            <div className="form-grid">
+              <Field label="Fecha de entrega" optional hint="Fecha en que se entregan los bienes o servicios (logística).">
+                <Input type="date" value={form.deliveryDate} onChange={(e) => set('deliveryDate', e.target.value)} disabled={locked} />
+              </Field>
+              <Field label="Dirección de envío" optional hint="Dirección donde se entrega la mercadería. Aparece en el detalle interno y puede usarse en guías de remisión." className="span-2">
+                <Input value={form.shippingAddress} onChange={(e) => set('shippingAddress', e.target.value)} maxLength={500} disabled={locked} />
+              </Field>
+              <Field label="Código de sustento (ATS)" hint="Tipo de comprobante que sustenta la transacción para el ATS. En ventas normalmente 01 (Factura).">
+                <Select value={form.codSustento} onChange={(e) => set('codSustento', e.target.value)} disabled={locked}>
+                  {SUSTENTO_CODES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="Tipo de comprobante (ATS)" hint="Código del tipo de comprobante para el ATS. Para facturas usa 01.">
+                <Select value={form.tipoComprobante} onChange={(e) => set('tipoComprobante', e.target.value)} disabled={locked}>
+                  {SUSTENTO_CODES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="Notas para el cliente" optional hint="Texto visible en el RIDE y en el correo enviado al cliente (observaciones, condiciones)." className="span-2">
+                <Textarea value={form.notes} onChange={(e) => set('notes', e.target.value)} rows={3} maxLength={2000} disabled={locked} />
+              </Field>
+              <Field label="Notas internas" optional hint="Solo las ve tu equipo; no se imprimen en el RIDE ni se envían al cliente." className="span-2">
+                <Textarea value={form.internalNotes} onChange={(e) => set('internalNotes', e.target.value)} rows={3} maxLength={2000} disabled={locked} />
+              </Field>
+            </div>
+          </CardBody>
+        </Card>
+
+        <div className="form-actions">
+          <Button variant="secondary" icon={X} onClick={() => navigate(isPurchase ? '/compras' : '/facturas')} disabled={saving}>
+            Cancelar
+          </Button>
+          {!locked && (
+            <Button variant="primary" type="submit" icon={Save} loading={saving}>
+              {isEdit ? 'Guardar cambios' : isPurchase ? 'Registrar compra' : 'Guardar borrador'}
+            </Button>
+          )}
+        </div>
+      </form>
+    </>
+  );
+}

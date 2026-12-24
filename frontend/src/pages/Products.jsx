@@ -1,413 +1,653 @@
-import { useEffect, useState } from 'react';
-import api from '../api/axios';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Package, Plus, Search, X, AlertTriangle, Edit2, Trash2, History,
-  Wrench, Boxes, TrendingDown, DollarSign,
+  AlertTriangle, ArrowLeftRight, Boxes, CheckCircle2, Pencil, Plus, RefreshCw,
+  SlidersHorizontal, Trash2, UserX,
 } from 'lucide-react';
+import api, { cleanParams, errorMessage } from '../api/client';
+import { useCompany } from '../context/CompanyContext';
+import { useToast } from '../context/ToastContext';
+import {
+  Alert, Badge, Button, Card, CardBody, ConfirmModal, EmptyState, Field, Input,
+  Modal, PageHeader, Pagination, SearchInput, Select, Spinner, StatCard, Tabs, Textarea,
+} from '../components/ui';
+import ProductFormModal from '../components/ProductFormModal';
+import {
+  PRODUCT_TYPES, formatDate, formatDateTime, money, number as fmtNumber,
+} from '../lib/format';
 
-const EMPTY = {
-  code: '', barcode: '', name: '', description: '', type: 'product',
-  category: 'General', unit: 'Unidad', price: 0, unitCost: 0, taxRate: 15,
-  trackStock: true, stock: 0, minStock: 0, maxStock: 0, active: true,
+const MOVEMENT_LABELS = {
+  initial: 'Inicial',
+  purchase: 'Compra',
+  sale: 'Venta',
+  adjustment: 'Ajuste',
+  transfer_in: 'Transferencia entrada',
+  transfer_out: 'Transferencia salida',
+  return_sale: 'Devolución venta',
+  return_purchase: 'Devolución compra',
+  credit_note: 'Nota de crédito',
+  debit_note: 'Nota de débito',
 };
 
-export default function Products() {
-  const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [filterCategory, setFilterCategory] = useState('');
-  const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState(EMPTY);
-  const [editingId, setEditingId] = useState(null);
+function StockModal({ open, onClose, product, canWrite, onChanged }) {
+  const toast = useToast();
+  const [tab, setTab] = useState('adjust');
+  const [adjust, setAdjust] = useState({ quantity: '', reason: '', warehouse: '' });
+  const [transfer, setTransfer] = useState({ fromWarehouse: '', toWarehouse: '', quantity: '', reason: '' });
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [showAdjust, setShowAdjust] = useState(null);
-  const [adjustAmount, setAdjustAmount] = useState('');
-  const [adjustReason, setAdjustReason] = useState('');
-  const [movements, setMovements] = useState(null);
-  const [movementProduct, setMovementProduct] = useState(null);
+  const [movements, setMovements] = useState([]);
+  const [movLoading, setMovLoading] = useState(false);
+  const [lotsData, setLotsData] = useState(null);
+  const [lotsLoading, setLotsLoading] = useState(false);
 
-  const load = async () => {
-    setLoading(true);
+  const loadMovements = useCallback(async () => {
+    if (!product?._id) return;
+    setMovLoading(true);
     try {
-      const params = {};
-      if (search) params.search = search;
-      if (filterCategory) params.category = filterCategory;
-      const [pRes, cRes] = await Promise.all([
-        api.get('/products', { params }),
-        api.get('/products/categories'),
-      ]);
-      setProducts(pRes.data.data || []);
-      setCategories(cRes.data || []);
-    } finally { setLoading(false); }
-  };
+      const { data } = await api.get(`/products/${product._id}/movements`, { params: { limit: 50 } });
+      setMovements(data?.data || []);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setMovLoading(false);
+    }
+  }, [product?._id, toast]);
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [filterCategory]);
+  const loadLots = useCallback(async () => {
+    if (!product?._id) return;
+    setLotsLoading(true);
+    try {
+      const { data } = await api.get(`/products/${product._id}/lots`);
+      setLotsData(data);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setLotsLoading(false);
+    }
+  }, [product?._id, toast]);
 
-  const openNew = () => { setForm(EMPTY); setEditingId(null); setError(''); setShowForm(true); };
-  const openEdit = (p) => {
-    setForm({
-      code: p.code, barcode: p.barcode || '', name: p.name, description: p.description || '',
-      type: p.type, category: p.category || 'General', unit: p.unit || 'Unidad',
-      price: p.price || 0, unitCost: p.unitCost || 0, taxRate: p.taxRate ?? 15,
-      trackStock: p.trackStock ?? true, stock: p.stock || 0, minStock: p.minStock || 0,
-      maxStock: p.maxStock || 0, active: p.active ?? true,
-    });
-    setEditingId(p._id); setError(''); setShowForm(true);
-  };
+  useEffect(() => {
+    if (!open) return;
+    setTab('adjust');
+    setError('');
+    setAdjust({ quantity: '', reason: '', warehouse: '' });
+    setTransfer({ fromWarehouse: '', toWarehouse: '', quantity: '', reason: '' });
+    loadMovements();
+    loadLots();
+  }, [open, product?._id, loadMovements, loadLots]);
 
-  const submit = async (e) => {
+  const submitAdjust = async (e) => {
     e.preventDefault();
     setError('');
+    const qty = Number(adjust.quantity);
+    if (!qty) {
+      setError('Ingresa una cantidad distinta de cero. Usa positivo para sumar y negativo para restar.');
+      return;
+    }
+    setBusy('adjust');
     try {
-      if (editingId) await api.put(`/products/${editingId}`, form);
-      else await api.post('/products', form);
-      setShowForm(false); setEditingId(null); load();
-    } catch (err) { setError(err.response?.data?.message || 'Error al guardar'); }
-  };
-
-  const remove = async (id) => {
-    if (!confirm('¿Eliminar este producto?')) return;
-    try { await api.delete(`/products/${id}`); load(); }
-    catch (err) { alert(err.response?.data?.message || 'Error'); }
-  };
-
-  const submitAdjust = async () => {
-    try {
-      await api.post(`/products/${showAdjust._id}/adjust`, {
-        quantity: Number(adjustAmount),
-        reason: adjustReason,
+      await api.post(`/products/${product._id}/adjust`, {
+        quantity: qty,
+        reason: adjust.reason.trim() || undefined,
+        warehouse: adjust.warehouse.trim() || undefined,
       });
-      setShowAdjust(null); setAdjustAmount(''); setAdjustReason(''); load();
-    } catch (err) { alert(err.response?.data?.message || 'Error'); }
+      toast.success('Ajuste de stock registrado.');
+      setAdjust({ quantity: '', reason: '', warehouse: '' });
+      await loadMovements();
+      onChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy('');
+    }
   };
 
-  const openMovements = async (p) => {
-    setMovementProduct(p);
+  const submitTransfer = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!transfer.fromWarehouse.trim() || !transfer.toWarehouse.trim()) {
+      setError('Indica la bodega de origen y la de destino.');
+      return;
+    }
+    if (transfer.fromWarehouse.trim() === transfer.toWarehouse.trim()) {
+      setError('La bodega de origen y destino deben ser diferentes.');
+      return;
+    }
+    const qty = Number(transfer.quantity);
+    if (!qty || qty <= 0) {
+      setError('Ingresa una cantidad mayor a cero.');
+      return;
+    }
+    setBusy('transfer');
     try {
-      const { data } = await api.get(`/products/${p._id}/movements`);
-      setMovements(data);
-    } catch { setMovements([]); }
+      await api.post(`/products/${product._id}/transfer`, {
+        fromWarehouse: transfer.fromWarehouse.trim(),
+        toWarehouse: transfer.toWarehouse.trim(),
+        quantity: qty,
+        reason: transfer.reason.trim() || undefined,
+      });
+      toast.success('Transferencia registrada.');
+      setTransfer({ fromWarehouse: '', toWarehouse: '', quantity: '', reason: '' });
+      await loadMovements();
+      onChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy('');
+    }
   };
 
-  // KPIs
-  const totalProducts = products.length;
-  const totalStockValue = products.reduce((s, p) => s + ((p.stock || 0) * (p.avgCost || 0)), 0);
-  const lowStockCount = products.filter((p) => p.trackStock && p.stock <= p.minStock).length;
+  if (!product) return null;
 
   return (
-    <div>
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Productos e inventario</h1>
-          <p className="text-sm text-slate-500">
-            Registra aquí todo lo que compras o vendes. Los productos controlan stock automáticamente al facturar.
-          </p>
-        </div>
-        <button
-          onClick={openNew}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 shadow-lg shadow-blue-500/20"
-        >
-          <Plus className="w-4 h-4" /> Nuevo producto
-        </button>
-      </div>
+    <Modal
+      open={open}
+      onClose={busy ? undefined : onClose}
+      title={`Inventario · ${product.name}`}
+      subtitle={`Código ${product.code} · Stock actual ${fmtNumber(product.stock || 0, 4)} ${product.unit || ''}`}
+      size="lg"
+      footer={<Button variant="secondary" onClick={onClose} disabled={Boolean(busy)}>Cerrar</Button>}
+    >
+      <Tabs
+        value={tab}
+        onChange={(v) => { setTab(v); setError(''); }}
+        tabs={[
+          { value: 'adjust', label: 'Ajustar stock' },
+          { value: 'transfer', label: 'Transferir' },
+          { value: 'movements', label: 'Movimientos' },
+          { value: 'lots', label: 'Lotes' },
+        ]}
+      />
 
-      {/* KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
-        <div className="bg-white border rounded-2xl p-4 flex items-center gap-3">
-          <div className="w-10 h-10 bg-blue-100 text-blue-600 rounded-xl flex items-center justify-center">
-            <Boxes className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-xs text-slate-500">Productos registrados</p>
-            <p className="text-xl font-bold text-slate-900">{totalProducts}</p>
-          </div>
-        </div>
-        <div className="bg-white border rounded-2xl p-4 flex items-center gap-3">
-          <div className="w-10 h-10 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center">
-            <DollarSign className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-xs text-slate-500">Valor del inventario</p>
-            <p className="text-xl font-bold text-slate-900">${totalStockValue.toFixed(2)}</p>
-          </div>
-        </div>
-        <div className="bg-white border rounded-2xl p-4 flex items-center gap-3">
-          <div className={`w-10 h-10 ${lowStockCount > 0 ? 'bg-red-100 text-red-600' : 'bg-slate-100 text-slate-500'} rounded-xl flex items-center justify-center`}>
-            <TrendingDown className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-xs text-slate-500">Stock bajo</p>
-            <p className="text-xl font-bold text-slate-900">{lowStockCount}</p>
-          </div>
-        </div>
-      </div>
+      {error && <Alert tone="danger" style={{ marginTop: 12 }}>{error}</Alert>}
 
-      {/* Buscador */}
-      <div className="bg-white border rounded-2xl p-3 mb-4 flex flex-wrap gap-2">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Buscar por nombre, código o categoría..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && load()}
-            className="w-full border border-slate-200 rounded-xl pl-10 pr-3 py-2 text-sm"
-          />
-        </div>
-        <select
-          value={filterCategory}
-          onChange={(e) => setFilterCategory(e.target.value)}
-          className="border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white"
-        >
-          <option value="">Todas las categorías</option>
-          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
-        <button onClick={load} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-sm font-medium">
-          Buscar
-        </button>
-      </div>
-
-      {/* Formulario */}
-      {showForm && (
-        <div className="bg-white border rounded-2xl p-6 mb-4 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="font-semibold text-slate-900">{editingId ? 'Editar producto' : 'Nuevo producto'}</h2>
-              <p className="text-xs text-slate-500">
-                {form.type === 'service'
-                  ? 'Los servicios no controlan inventario'
-                  : 'Los productos controlan inventario cuando se facturan'}
-              </p>
-            </div>
-            <button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
-          </div>
-          {error && <div className="bg-red-50 text-red-700 p-3 rounded-xl mb-3 text-sm">{error}</div>}
-          <form onSubmit={submit} className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Código *</label>
-              <input required placeholder="Ej: PROD-001" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Código de barras</label>
-              <input placeholder="Opcional" value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
-              <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, trackStock: e.target.value === 'product' })} className="w-full border rounded-xl px-3 py-2 text-sm bg-white">
-                <option value="product">Producto (con stock)</option>
-                <option value="service">Servicio (sin stock)</option>
-              </select>
-            </div>
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Nombre *</label>
-              <input required placeholder="Ej: Cuaderno universitario" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Categoría</label>
-              <input placeholder="Ej: Papelería" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div className="md:col-span-3">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Descripción</label>
-              <input placeholder="Descripción breve del producto" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Unidad de medida</label>
-              <select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} className="w-full border rounded-xl px-3 py-2 text-sm bg-white">
-                {['Unidad', 'Caja', 'Kilogramo', 'Litro', 'Metro', 'Hora', 'Servicio', 'Docena', 'Par'].map((u) => (
-                  <option key={u}>{u}</option>
-                ))}
-              </select>
-              <p className="text-[10px] text-slate-500 mt-1">Unidades como Unidad/Par/Docena/Caja usan enteros</p>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Precio de venta</label>
-              <input type="number" min="0" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Costo de compra</label>
-              <input type="number" min="0" step="0.01" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: Number(e.target.value) })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">IVA %</label>
-              <input type="number" min="0" max="100" step="1" value={form.taxRate} onChange={(e) => setForm({ ...form, taxRate: Number(e.target.value) })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-            </div>
-
-            {form.type === 'product' && (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Stock inicial</label>
-                  <input type="number" step="1" value={form.stock} onChange={(e) => setForm({ ...form, stock: Math.round(Number(e.target.value)) })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Stock mínimo (alerta)</label>
-                  <input type="number" step="1" value={form.minStock} onChange={(e) => setForm({ ...form, minStock: Math.round(Number(e.target.value)) })} className="w-full border rounded-xl px-3 py-2 text-sm" />
-                </div>
-              </>
-            )}
-
-            <div className="md:col-span-3 flex justify-end gap-2 pt-3 border-t">
-              <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 text-sm border rounded-xl">Cancelar</button>
-              <button type="submit" className="px-6 py-2 text-sm bg-blue-600 text-white rounded-xl">Guardar</button>
-            </div>
-          </form>
-        </div>
+      {!product.trackStock && tab !== 'movements' && (
+        <Alert tone="info" style={{ marginTop: 12 }}>
+          Este ítem no controla inventario. Activa «Controlar inventario» en la edición del producto si deseas manejar stock.
+        </Alert>
       )}
 
-      {/* Tabla */}
-      <div className="bg-white rounded-2xl border shadow-sm overflow-x-auto">
-        {loading ? <p className="p-6 text-center text-slate-500">Cargando...</p> :
-          products.length === 0 ? (
-            <div className="p-12 text-center">
-              <Package className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-              <p className="font-medium text-slate-700">Aún no hay productos</p>
-              <p className="text-sm text-slate-500 mt-1">Crea tu primer producto para empezar a facturar con inventario.</p>
-            </div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="p-3 text-left">Código</th>
-                  <th className="p-3 text-left">Producto</th>
-                  <th className="p-3 text-left">Categoría</th>
-                  <th className="p-3 text-right">Precio</th>
-                  <th className="p-3 text-right">Costo</th>
-                  <th className="p-3 text-center">Stock</th>
-                  <th className="p-3 text-center">Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {products.map((p) => (
-                  <tr key={p._id} className="border-t hover:bg-slate-50">
-                    <td className="p-3 font-mono text-xs">{p.code}</td>
-                    <td className="p-3">
-                      <div className="flex items-center gap-2">
-                        {p.type === 'service' ? (
-                          <Wrench className="w-4 h-4 text-purple-500" />
-                        ) : (
-                          <Package className="w-4 h-4 text-blue-500" />
-                        )}
-                        <div>
-                          <p className="font-medium text-slate-900">{p.name}</p>
-                          <p className="text-xs text-slate-500">
-                            {p.type === 'service' ? 'Servicio' : `Producto · ${p.unit}`}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="p-3 text-slate-600">{p.category}</td>
-                    <td className="p-3 text-right">${(p.price || 0).toFixed(2)}</td>
-                    <td className="p-3 text-right">${(p.avgCost || 0).toFixed(2)}</td>
-                    <td className="p-3 text-center">
-                      {p.trackStock ? (
-                        <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${
-                          p.stock <= p.minStock ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'
-                        }`}>
-                          {p.stock <= p.minStock && <AlertTriangle className="w-3 h-3" />}
-                          {p.stock} {p.unit?.slice(0, 3).toLowerCase()}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-slate-400">—</span>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <div className="flex items-center justify-center gap-1">
-                        <button onClick={() => openEdit(p)} title="Editar" className="p-1.5 text-blue-600 hover:bg-blue-50 rounded"><Edit2 className="w-4 h-4" /></button>
-                        <button onClick={() => openMovements(p)} title="Historial" className="p-1.5 text-slate-600 hover:bg-slate-100 rounded"><History className="w-4 h-4" /></button>
-                        {p.trackStock && (
-                          <button onClick={() => { setShowAdjust(p); setAdjustAmount(''); setAdjustReason(''); }} title="Ajustar stock" className="p-1.5 text-orange-600 hover:bg-orange-50 rounded"><Package className="w-4 h-4" /></button>
-                        )}
-                        <button onClick={() => remove(p._id)} title="Eliminar" className="p-1.5 text-red-600 hover:bg-red-50 rounded"><Trash2 className="w-4 h-4" /></button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-      </div>
-
-      {/* Modal ajuste */}
-      {showAdjust && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl">
-            <h3 className="font-bold mb-3 text-slate-900">Ajustar stock</h3>
-            <p className="text-sm text-slate-600 mb-4">
-              Producto: <strong>{showAdjust.name}</strong> · Stock actual: <strong>{showAdjust.stock}</strong>
-            </p>
-            <div className="space-y-2">
-              <input
+      {tab === 'adjust' && canWrite && product.trackStock && (
+        <form onSubmit={submitAdjust} style={{ marginTop: 14 }}>
+          <div className="form-grid">
+            <Field
+              label="Cantidad del ajuste"
+              required
+              hint="Positivo para aumentar stock (sobrante, conteo), negativo para disminuir (merma, daño, faltante). Ej. 5 o -3."
+            >
+              <Input
                 type="number"
-                step="1"
-                placeholder="Cantidad (+ entrada, - salida)"
-                value={adjustAmount}
-                onChange={(e) => setAdjustAmount(e.target.value)}
-                className="w-full border rounded-xl px-3 py-2 text-sm"
+                step="0.0001"
+                value={adjust.quantity}
+                onChange={(e) => setAdjust((p) => ({ ...p, quantity: e.target.value }))}
+                placeholder="Ej. 5 o -3"
               />
-              <input
-                placeholder="Motivo del ajuste"
-                value={adjustReason}
-                onChange={(e) => setAdjustReason(e.target.value)}
-                className="w-full border rounded-xl px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex justify-end gap-2 mt-4">
-              <button onClick={() => setShowAdjust(null)} className="px-4 py-2 text-sm border rounded-xl">Cancelar</button>
-              <button onClick={submitAdjust} className="px-4 py-2 text-sm bg-blue-600 text-white rounded-xl">Aplicar ajuste</button>
-            </div>
+            </Field>
+            <Field label="Bodega" optional hint="Bodega donde se aplica el ajuste. Si se deja vacío se usa la bodega principal.">
+              <Input value={adjust.warehouse} onChange={(e) => setAdjust((p) => ({ ...p, warehouse: e.target.value }))} maxLength={50} placeholder="principal" />
+            </Field>
+            <Field label="Motivo" optional hint="Explicación del ajuste para auditoría (ej. conteo físico, producto dañado)." className="span-2">
+              <Input value={adjust.reason} onChange={(e) => setAdjust((p) => ({ ...p, reason: e.target.value }))} maxLength={300} />
+            </Field>
           </div>
-        </div>
+          <div className="form-actions" style={{ marginTop: 14 }}>
+            <Button variant="primary" type="submit" icon={SlidersHorizontal} loading={busy === 'adjust'}>
+              Registrar ajuste
+            </Button>
+          </div>
+        </form>
       )}
 
-      {/* Modal historial */}
-      {movements && movementProduct && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-3xl w-full max-h-[80vh] overflow-y-auto shadow-2xl">
-            <div className="flex justify-between items-center mb-4">
-              <div>
-                <h3 className="font-bold text-slate-900">Historial de movimientos</h3>
-                <p className="text-sm text-slate-500">{movementProduct.name}</p>
-              </div>
-              <button onClick={() => { setMovements(null); setMovementProduct(null); }} className="text-slate-400 hover:text-slate-600">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            {movements.length === 0 ? (
-              <p className="text-slate-500 text-sm">Sin movimientos registrados.</p>
-            ) : (
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50">
+      {tab === 'adjust' && !canWrite && (
+        <div className="small muted" style={{ marginTop: 14 }}>Tu rol no permite modificar el inventario.</div>
+      )}
+
+      {tab === 'transfer' && canWrite && (
+        <form onSubmit={submitTransfer} style={{ marginTop: 14 }}>
+          <div className="form-grid">
+            <Field label="Bodega de origen" required hint="Bodega desde la cual sale la mercadería. Debe tener stock suficiente.">
+              <Input value={transfer.fromWarehouse} onChange={(e) => setTransfer((p) => ({ ...p, fromWarehouse: e.target.value }))} maxLength={50} placeholder="principal" />
+            </Field>
+            <Field label="Bodega de destino" required hint="Bodega que recibe la mercadería. Debe ser distinta a la de origen.">
+              <Input value={transfer.toWarehouse} onChange={(e) => setTransfer((p) => ({ ...p, toWarehouse: e.target.value }))} maxLength={50} placeholder="sucursal-norte" />
+            </Field>
+            <Field label="Cantidad" required hint="Cantidad a transferir, mayor a cero.">
+              <Input type="number" min="0.0001" step="0.0001" value={transfer.quantity} onChange={(e) => setTransfer((p) => ({ ...p, quantity: e.target.value }))} />
+            </Field>
+            <Field label="Motivo" optional hint="Razón de la transferencia (ej. reposición de sucursal).">
+              <Input value={transfer.reason} onChange={(e) => setTransfer((p) => ({ ...p, reason: e.target.value }))} maxLength={300} />
+            </Field>
+          </div>
+          <div className="form-actions" style={{ marginTop: 14 }}>
+            <Button variant="primary" type="submit" icon={ArrowLeftRight} loading={busy === 'transfer'}>
+              Transferir stock
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {tab === 'transfer' && !canWrite && (
+        <div className="small muted" style={{ marginTop: 14 }}>Tu rol no permite modificar el inventario.</div>
+      )}
+
+      {tab === 'movements' && (
+        <div style={{ marginTop: 14 }}>
+          {movLoading ? (
+            <div className="loading-inline"><Spinner /> Cargando movimientos…</div>
+          ) : movements.length === 0 ? (
+            <EmptyState icon={Boxes} title="Sin movimientos" description="Todavía no hay movimientos de inventario para este producto." />
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
                   <tr>
-                    <th className="p-2 text-left">Fecha</th>
-                    <th className="p-2 text-left">Tipo</th>
-                    <th className="p-2 text-right">Cant.</th>
-                    <th className="p-2 text-right">Antes</th>
-                    <th className="p-2 text-right">Después</th>
-                    <th className="p-2 text-left">Motivo</th>
+                    <th>Fecha</th>
+                    <th>Tipo</th>
+                    <th className="num">Cantidad</th>
+                    <th className="num">Antes</th>
+                    <th className="num">Después</th>
+                    <th>Motivo</th>
                   </tr>
                 </thead>
                 <tbody>
                   {movements.map((m) => (
-                    <tr key={m._id} className="border-t">
-                      <td className="p-2 text-xs">{new Date(m.createdAt).toLocaleString('es-EC')}</td>
-                      <td className="p-2 text-xs capitalize">{m.type}</td>
-                      <td className={`p-2 text-right font-medium ${m.type === 'in' ? 'text-emerald-600' : 'text-red-600'}`}>
-                        {m.type === 'in' ? '+' : '-'}{m.quantity}
+                    <tr key={m._id}>
+                      <td>{formatDateTime(m.createdAt || m.date)}</td>
+                      <td>{MOVEMENT_LABELS[m.type] || m.type}</td>
+                      <td className="num strong" style={{ color: (m.delta ?? m.quantity) < 0 ? 'var(--danger)' : 'var(--success)' }}>
+                        {(m.delta ?? m.quantity) > 0 ? '+' : ''}{fmtNumber(m.delta ?? m.quantity, 4)}
                       </td>
-                      <td className="p-2 text-right text-slate-500">{m.before}</td>
-                      <td className="p-2 text-right">{m.after}</td>
-                      <td className="p-2 text-xs text-slate-600">{m.reason}</td>
+                      <td className="num">{fmtNumber(m.before ?? 0, 4)}</td>
+                      <td className="num">{fmtNumber(m.after ?? 0, 4)}</td>
+                      <td className="small">{m.reason || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
-    </div>
+
+      {tab === 'lots' && (
+        <div style={{ marginTop: 14 }}>
+          {lotsLoading ? (
+            <div className="loading-inline"><Spinner /> Cargando lotes…</div>
+          ) : !lotsData || lotsData.lots.length === 0 ? (
+            <EmptyState
+              icon={Boxes}
+              title="Sin lotes registrados"
+              description="Los lotes aparecen cuando el producto requiere control de lote o vencimiento y se registran en compras o ajustes."
+            />
+          ) : (
+            <>
+              <div className="row gap-8 mb-12" style={{ flexWrap: 'wrap' }}>
+                <Badge tone="neutral">{`${lotsData.lots.length} lote(s)`}</Badge>
+                {lotsData.expiringSoonCount > 0 && <Badge tone="warning">{`${lotsData.expiringSoonCount} por vencer (30 días)`}</Badge>}
+                {lotsData.expiredCount > 0 && <Badge tone="danger">{`${lotsData.expiredCount} vencido(s)`}</Badge>}
+              </div>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Lote</th>
+                      <th>Vencimiento</th>
+                      <th className="num">Cantidad</th>
+                      <th>Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lotsData.lots.map((l, i) => (
+                      <tr key={l._id || l.lotNumber || i}>
+                        <td className="mono small">{l.lotNumber || l.code || '—'}</td>
+                        <td>{formatDate(l.expiryDate)}</td>
+                        <td className="num">{fmtNumber(l.quantity ?? l.currentQuantity ?? 0, 4)}</td>
+                        <td>
+                          {l.isExpired
+                            ? <Badge tone="danger">Vencido</Badge>
+                            : l.isExpiringSoon
+                            ? <Badge tone="warning">Por vencer</Badge>
+                            : <Badge tone="success">Vigente</Badge>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+export default function Products() {
+  const { activeCompany, canWrite, canManage } = useCompany();
+  const toast = useToast();
+
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState({ type: '', category: '', active: '', lowStock: false, includeDeleted: false });
+  const [categories, setCategories] = useState([]);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
+  const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [pages, setPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [summary, setSummary] = useState(null);
+  const [lowStock, setLowStock] = useState([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [stockProduct, setStockProduct] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const [busy, setBusy] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQuery(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const loadMeta = useCallback(async () => {
+    if (!activeCompany?._id) return;
+    try {
+      const [catRes, invRes, lowRes] = await Promise.all([
+        api.get('/products/categories'),
+        api.get('/products/inventory-value'),
+        api.get('/products/low-stock', { params: { limit: 100 } }),
+      ]);
+      setCategories(catRes.data || []);
+      setSummary(invRes.data || null);
+      setLowStock(lowRes.data?.data || []);
+    } catch {
+      /* noop */
+    }
+  }, [activeCompany?._id]);
+
+  const load = useCallback(async () => {
+    if (!activeCompany?._id) return;
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await api.get('/products', {
+        params: cleanParams({
+          search: query,
+          type: filters.type,
+          category: filters.category,
+          active: filters.active,
+          lowStock: filters.lowStock ? 'true' : '',
+          includeDeleted: filters.includeDeleted ? 'true' : '',
+          page,
+          limit,
+        }),
+      });
+      setRows(Array.isArray(data) ? data : data?.data || []);
+      setTotal(data?.total ?? data?.data?.length ?? 0);
+      setPages(data?.pages ?? 1);
+    } catch (err) {
+      setError(errorMessage(err));
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [activeCompany?._id, query, filters, page, limit]);
+
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadMeta(); }, [loadMeta]);
+
+  const setFilter = (key, value) => {
+    setFilters((p) => ({ ...p, [key]: value }));
+    setPage(1);
+  };
+
+  const run = async (key, fn) => {
+    setBusy(key);
+    try { await fn(); } finally { setBusy(''); }
+  };
+
+  const toggleActive = (p) => run(`toggle-${p._id}`, async () => {
+    try {
+      await api.patch(`/products/${p._id}/${p.active === false ? 'activate' : 'deactivate'}`);
+      toast.success(p.active === false ? 'Producto activado.' : 'Producto desactivado.');
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  });
+
+  const doDelete = () => run('delete', async () => {
+    try {
+      await api.delete(`/products/${confirm._id}`);
+      toast.success('Producto eliminado.');
+      setConfirm(null);
+      await Promise.all([load(), loadMeta()]);
+    } catch (err) {
+      toast.error(errorMessage(err));
+      setConfirm(null);
+    }
+  });
+
+  const openCreate = () => { setEditing(null); setFormOpen(true); };
+  const openEdit = (p) => { setEditing(p); setFormOpen(true); };
+
+  return (
+    <>
+      <PageHeader
+        title="Productos e inventario"
+        subtitle="Catálogo de bienes y servicios, precios, tarifas de IVA, stock por producto, lotes y movimientos de inventario."
+        actions={
+          <>
+            <Button variant="secondary" icon={RefreshCw} onClick={() => { load(); loadMeta(); }} loading={loading}>Actualizar</Button>
+            {canWrite && (
+              <Button variant="primary" icon={Plus} onClick={openCreate}>Nuevo producto</Button>
+            )}
+          </>
+        }
+      />
+
+      {error && <Alert tone="danger" style={{ marginBottom: 14 }}>{error}</Alert>}
+
+      {lowStock.length > 0 && (
+        <Alert tone="warning" icon={AlertTriangle} title={`${lowStock.length} producto(s) con stock bajo`} style={{ marginBottom: 14 }}>
+          {lowStock.slice(0, 5).map((p) => `${p.code} ${p.name} (${fmtNumber(p.stock, 0)}/${fmtNumber(p.minStock, 0)})`).join(' · ')}
+          {lowStock.length > 5 ? ` y ${lowStock.length - 5} más` : ''}. Revisa el filtro «Solo stock bajo» para reponerlos.
+        </Alert>
+      )}
+
+      <div className="stats-grid" style={{ marginBottom: 16 }}>
+        <StatCard label="Valor del inventario (costo)" value={money(summary?.totalAtCost || 0)} meta={`${summary?.productCount || 0} producto(s) con stock`} icon={Boxes} tone="blue" />
+        <StatCard label="Valor potencial de venta" value={money(summary?.totalAtPrice || 0)} meta="Stock × precio de venta" icon={Boxes} tone="green" />
+        <StatCard label="Unidades en stock" value={fmtNumber(summary?.totalUnits || 0, 2)} meta="Suma de unidades de productos activos" icon={Boxes} tone="orange" />
+        <StatCard label="Productos con stock bajo" value={lowStock.length} meta="Stock actual ≤ stock mínimo" icon={AlertTriangle} tone="red" />
+      </div>
+
+      <Card style={{ marginBottom: 14 }}>
+        <CardBody>
+          <div className="toolbar">
+            <div style={{ minWidth: 240, flex: 1 }}>
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                onClear={() => setSearch('')}
+                placeholder="Buscar por nombre, código, código de barras, marca o modelo…"
+              />
+            </div>
+            <Select value={filters.type} onChange={(e) => setFilter('type', e.target.value)} aria-label="Tipo">
+              <option value="">Todos los tipos</option>
+              {PRODUCT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </Select>
+            <Select value={filters.category} onChange={(e) => setFilter('category', e.target.value)} aria-label="Categoría">
+              <option value="">Todas las categorías</option>
+              {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            </Select>
+            <Select value={filters.active} onChange={(e) => setFilter('active', e.target.value)} aria-label="Estado">
+              <option value="">Activos e inactivos</option>
+              <option value="true">Solo activos</option>
+              <option value="false">Solo inactivos</option>
+            </Select>
+            <label className="row gap-8 small muted" style={{ cursor: 'pointer' }}>
+              <input type="checkbox" checked={filters.lowStock} onChange={(e) => setFilter('lowStock', e.target.checked)} />
+              Solo stock bajo
+            </label>
+            <label className="row gap-8 small muted" style={{ cursor: 'pointer' }}>
+              <input type="checkbox" checked={filters.includeDeleted} onChange={(e) => setFilter('includeDeleted', e.target.checked)} />
+              Incluir eliminados
+            </label>
+            {(filters.type || filters.category || filters.active || filters.lowStock || filters.includeDeleted || query) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSearch('');
+                  setQuery('');
+                  setFilters({ type: '', category: '', active: '', lowStock: false, includeDeleted: false });
+                  setPage(1);
+                }}
+              >
+                Limpiar filtros
+              </Button>
+            )}
+          </div>
+        </CardBody>
+      </Card>
+
+      <Card>
+        {loading ? (
+          <div className="loading-inline" style={{ padding: 28 }}><Spinner /> Cargando productos…</div>
+        ) : rows.length === 0 ? (
+          <EmptyState
+            icon={Boxes}
+            title={query || filters.type || filters.category || filters.active ? 'Sin resultados' : 'Aún no hay productos'}
+            description={
+              query || filters.type || filters.category || filters.active
+                ? 'Prueba con otros términos de búsqueda o limpia los filtros.'
+                : 'Crea tu primer producto o servicio para usarlo en facturas, inventario y reportes.'
+            }
+            action={canWrite ? <Button variant="primary" icon={Plus} onClick={openCreate}>Crear producto</Button> : null}
+          />
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Producto</th>
+                    <th>Categoría / Marca</th>
+                    <th>Tipo</th>
+                    <th className="num">Precio</th>
+                    <th className="num">Costo</th>
+                    <th className="num">IVA</th>
+                    <th className="num">Stock</th>
+                    <th>Estado</th>
+                    <th style={{ width: 170 }}>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((p) => {
+                    const low = p.trackStock && Number(p.stock) <= Number(p.minStock || 0);
+                    return (
+                      <tr key={p._id}>
+                        <td>
+                          <span className="strong">{p.name}</span>
+                          <span className="sub mono">{p.code}{p.brand ? ` · ${p.brand}` : ''}</span>
+                        </td>
+                        <td>
+                          <span className="small">{p.category || '—'}</span>
+                          <span className="sub">{p.subcategory || p.model || ''}</span>
+                        </td>
+                        <td>{PRODUCT_TYPES.find((t) => t.value === p.type)?.label || p.type}</td>
+                        <td className="num strong">{money(p.price)}</td>
+                        <td className="num">{money(p.unitCost)}</td>
+                        <td className="num">{fmtNumber(p.taxRate ?? 0, 0)}%</td>
+                        <td className="num">
+                          {p.trackStock ? (
+                            <>
+                              <span className="strong" style={{ color: low ? 'var(--danger)' : undefined }}>
+                                {fmtNumber(p.stock || 0, 2)} {p.unit || ''}
+                              </span>
+                              {low && <span className="sub" style={{ color: 'var(--danger)' }}>Stock bajo (mín. {fmtNumber(p.minStock || 0, 2)})</span>}
+                            </>
+                          ) : (
+                            <span className="muted small">No controla</span>
+                          )}
+                        </td>
+                        <td>
+                          <Badge tone={p.active === false ? 'neutral' : 'success'}>
+                            {p.active === false ? 'Inactivo' : 'Activo'}
+                          </Badge>
+                        </td>
+                        <td>
+                          <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
+                            {canWrite && (
+                              <button type="button" className="btn btn-ghost btn-icon" title="Editar" aria-label="Editar" onClick={() => openEdit(p)}>
+                                <Pencil size={15} />
+                              </button>
+                            )}
+                            {canWrite && p.trackStock && p.type !== 'service' && (
+                              <button type="button" className="btn btn-ghost btn-icon" title="Inventario / ajustes" aria-label="Inventario" onClick={() => setStockProduct(p)}>
+                                <Boxes size={16} />
+                              </button>
+                            )}
+                            {canWrite && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon"
+                                title={p.active === false ? 'Activar' : 'Desactivar'}
+                                aria-label={p.active === false ? 'Activar' : 'Desactivar'}
+                                onClick={() => toggleActive(p)}
+                                disabled={busy === `toggle-${p._id}`}
+                              >
+                                {p.active === false ? <CheckCircle2 size={16} /> : <UserX size={16} />}
+                              </button>
+                            )}
+                            {canManage && (
+                              <button type="button" className="btn btn-ghost btn-icon" title="Eliminar" aria-label="Eliminar" onClick={() => setConfirm(p)}>
+                                <Trash2 size={15} />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <Pagination page={page} pages={pages} total={total} limit={limit} onChange={setPage} onLimitChange={(n) => { setLimit(n); setPage(1); }} />
+          </>
+        )}
+      </Card>
+
+      <ProductFormModal
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        product={editing}
+        categories={categories}
+        onSaved={() => { load(); loadMeta(); }}
+      />
+
+      <StockModal
+        open={Boolean(stockProduct)}
+        onClose={() => setStockProduct(null)}
+        product={stockProduct}
+        canWrite={canWrite}
+        onChanged={() => { load(); loadMeta(); }}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirm)}
+        onClose={() => setConfirm(null)}
+        onConfirm={doDelete}
+        title={confirm ? `¿Eliminar ${confirm.name}?` : '¿Eliminar producto?'}
+        message="El producto se eliminará (borrado lógico). No se puede eliminar si tiene stock mayor a cero; en ese caso ajusta el stock o desactívalo."
+        confirmLabel="Sí, eliminar"
+        loading={busy === 'delete'}
+      />
+    </>
   );
 }

@@ -1,30 +1,168 @@
-import { createContext, useContext, useState, useEffect } from 'react';
-import api from '../api/axios';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import api, { session } from '../api/client';
+import { useAuth } from './AuthContext';
+import { useToast } from './ToastContext';
 
-const CompanyContext = createContext();
+const CompanyContext = createContext(null);
 
-export const CompanyProvider = ({ children }) => {
-  const [activeCompany, setActiveCompanyState] = useState(null);
-
-  // Persistir en localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem('activeCompany');
-    if (saved) {
-      try { setActiveCompanyState(JSON.parse(saved)); } catch {}
-    }
-  }, []);
-
-  const setActiveCompany = (c) => {
-    setActiveCompanyState(c);
-    if (c) localStorage.setItem('activeCompany', JSON.stringify(c));
-    else localStorage.removeItem('activeCompany');
-  };
-
-  return (
-    <CompanyContext.Provider value={{ activeCompany, setActiveCompany }}>
-      {children}
-    </CompanyContext.Provider>
-  );
+const resolveRole = (company, user) => {
+  if (!company || !user) return null;
+  const uid = user.id || user._id;
+  const ownerId = company.owner?._id || company.owner;
+  if (ownerId && String(ownerId) === String(uid)) return 'owner';
+  const member = (company.members || []).find((m) => {
+    const memberId = m.user?._id || m.user;
+    return String(memberId) === String(uid) && m.active !== false;
+  });
+  return member?.role || null;
 };
 
-export const useCompany = () => useContext(CompanyContext);
+export function CompanyProvider({ children }) {
+  const { user, logout } = useAuth();
+  const toast = useToast();
+  const [companies, setCompanies] = useState([]);
+  const [activeCompany, setActiveCompany] = useState(() => session.getCompany());
+  const [loading, setLoading] = useState(false);
+
+  const refreshCompanies = useCallback(async () => {
+    if (!user) {
+      setCompanies([]);
+      return [];
+    }
+    setLoading(true);
+    try {
+      const { data } = await api.get('/companies');
+      const list = Array.isArray(data) ? data : [];
+      setCompanies(list);
+      const stored = session.getCompany();
+      if (stored?._id) {
+        const match = list.find((c) => c._id === stored._id);
+        if (match) {
+          session.setCompany(match);
+          setActiveCompany(match);
+        } else {
+          session.setCompany(null);
+          setActiveCompany(null);
+        }
+      }
+      return list;
+    } catch (error) {
+      if (error?.response?.status !== 401) {
+        console.warn('[companies] No se pudieron cargar las empresas:', error?.message);
+      }
+      return [];
+    } finally {
+      setLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) refreshCompanies();
+    else {
+      setCompanies([]);
+      setActiveCompany(null);
+    }
+  }, [user, refreshCompanies]);
+
+  useEffect(() => {
+    const onCleared = () => {
+      setActiveCompany(null);
+    };
+    window.addEventListener('company:cleared', onCleared);
+    return () => window.removeEventListener('company:cleared', onCleared);
+  }, []);
+
+  const selectCompany = useCallback((company) => {
+    session.setCompany(company);
+    setActiveCompany(company);
+    return company;
+  }, []);
+
+  const createCompany = useCallback(async (payload) => {
+    const { data } = await api.post('/companies', payload);
+    setCompanies((prev) => [data, ...prev]);
+    return data;
+  }, []);
+
+  const updateCompanyLocal = useCallback((company) => {
+    if (!company?._id) return;
+    setCompanies((prev) => prev.map((c) => (c._id === company._id ? { ...c, ...company } : c)));
+    setActiveCompany((prev) => {
+      if (prev?._id === company._id) {
+        const next = { ...prev, ...company };
+        session.setCompany(next);
+        return next;
+      }
+      return prev;
+    });
+  }, []);
+
+  const refreshActiveCompany = useCallback(async () => {
+    const current = session.getCompany();
+    if (!current?._id) return null;
+    try {
+      const { data } = await api.get(`/companies/${current._id}`);
+      updateCompanyLocal(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }, [updateCompanyLocal]);
+
+  const removeCompany = useCallback(
+    async (company) => {
+      await api.delete(`/companies/${company._id}`);
+      setCompanies((prev) => prev.filter((c) => c._id !== company._id));
+      if (activeCompany?._id === company._id) {
+        session.setCompany(null);
+        setActiveCompany(null);
+      }
+      toast.success('Empresa eliminada');
+    },
+    [activeCompany, toast]
+  );
+
+  const companyRole = useMemo(
+    () => resolveRole(activeCompany, user),
+    [activeCompany, user]
+  );
+
+  const value = useMemo(
+    () => ({
+      companies,
+      loading,
+      activeCompany,
+      companyRole,
+      isOwner: companyRole === 'owner',
+      canManage: companyRole === 'owner' || companyRole === 'admin',
+      canWrite: ['owner', 'admin', 'accountant'].includes(companyRole),
+      refreshCompanies,
+      selectCompany,
+      createCompany,
+      updateCompanyLocal,
+      refreshActiveCompany,
+      removeCompany,
+      setActiveCompany: selectCompany,
+    }),
+    [
+      companies,
+      loading,
+      activeCompany,
+      companyRole,
+      refreshCompanies,
+      selectCompany,
+      createCompany,
+      updateCompanyLocal,
+      refreshActiveCompany,
+      removeCompany,
+    ]
+  );
+
+  return <CompanyContext.Provider value={value}>{children}</CompanyContext.Provider>;
+}
+
+export const useCompany = () => {
+  const ctx = useContext(CompanyContext);
+  if (!ctx) throw new Error('useCompany debe usarse dentro de CompanyProvider');
+  return ctx;
+};

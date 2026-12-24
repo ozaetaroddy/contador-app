@@ -1,54 +1,91 @@
-import { createContext, useContext, useState, useEffect } from 'react';
-import { jwtDecode } from 'jwt-decode';
-import api from '../api/axios';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import api, { session, errorMessage } from '../api/client';
+import { useToast } from './ToastContext';
 
-const AuthContext = createContext();
+const AuthContext = createContext(null);
 
-export const AuthProvider = ({ children }) => {
+export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const toast = useToast();
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      try {
-        const decoded = jwtDecode(token);
-        if (decoded.exp * 1000 < Date.now()) {
-          localStorage.removeItem('token');
-        } else {
-          setUser({ id: decoded.id });
-        }
-      } catch {
-        localStorage.removeItem('token');
+    let alive = true;
+    const bootstrap = async () => {
+      if (!session.getToken()) {
+        setLoading(false);
+        return;
       }
-    }
-    setLoading(false);
+      try {
+        const { data } = await api.get('/auth/me');
+        if (alive) setUser(data);
+      } catch {
+        session.clear();
+        if (alive) setUser(null);
+      } finally {
+        if (alive) setLoading(false);
+      }
+    };
+    bootstrap();
+    return () => {
+      alive = false;
+    };
   }, []);
 
-  const login = async (email, password) => {
-    const { data } = await api.post('/auth/login', { email, password });
-    localStorage.setItem('token', data.token);
-    setUser(data.user);
-    return data.user;
-  };
+  useEffect(() => {
+    const onExpired = () => {
+      setUser((prev) => {
+        if (prev) toast.info('Tu sesión expiró. Inicia sesión nuevamente.');
+        return null;
+      });
+    };
+    window.addEventListener('auth:expired', onExpired);
+    return () => window.removeEventListener('auth:expired', onExpired);
+  }, [toast]);
 
-  const register = async (name, email, password) => {
-    const { data } = await api.post('/auth/register', { name, email, password });
-    localStorage.setItem('token', data.token);
-    setUser(data.user);
-    return data.user;
-  };
+  const login = useCallback(async (email, password) => {
+    try {
+      const { data } = await api.post('/auth/login', {
+        email: String(email).trim().toLowerCase(),
+        password,
+      });
+      session.setToken(data.token);
+      setUser(data.user);
+      return { ok: true, companies: data.companies || [] };
+    } catch (error) {
+      return { ok: false, message: errorMessage(error) };
+    }
+  }, []);
 
-  const logout = () => {
-    localStorage.removeItem('token');
+  const logout = useCallback(() => {
+    session.clear();
     setUser(null);
-  };
+  }, []);
 
-  return (
-    <AuthContext.Provider value={{ user, login, register, logout, loading }}>
-      {children}
-    </AuthContext.Provider>
+  const refreshUser = useCallback(async () => {
+    try {
+      const { data } = await api.get('/auth/me');
+      setUser(data);
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const updateUserLocal = useCallback((patch) => {
+    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+  }, []);
+
+  const value = useMemo(
+    () => ({ user, loading, login, logout, refreshUser, updateUserLocal, setUser }),
+    [user, loading, login, logout, refreshUser, updateUserLocal]
   );
-};
 
-export const useAuth = () => useContext(AuthContext);
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export const useAuth = () => {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth debe usarse dentro de AuthProvider');
+  return ctx;
+};

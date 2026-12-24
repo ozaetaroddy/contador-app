@@ -1,0 +1,66 @@
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
+
+const ToastContext = createContext(null);
+
+export function ToastProvider({ children }) {
+  const [toasts, setToasts] = useState([]);
+  const timers = useRef(new Map());
+
+  const dismiss = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+    const timer = timers.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      timers.current.delete(id);
+    }
+  }, []);
+
+  const push = useCallback(
+    (type, message) => {
+      if (!message) return;
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+      const timer = setTimeout(() => dismiss(id), type === 'error' ? 7000 : 4500);
+      timers.current.set(id, timer);
+    },
+    [dismiss]
+  );
+
+  const toast = useMemo(
+    () => ({
+      success: (message) => push('success', message),
+      error: (message) => push('error', message),
+      info: (message) => push('info', message),
+    }),
+    [push]
+  );
+
+  const value = useMemo(() => ({ toast }), [toast]);
+
+  return (
+    <ToastContext.Provider value={value}>
+      {children}
+      <div className="toast-stack" aria-live="polite">
+        {toasts.map((t) => {
+          const Icon = t.type === 'success' ? CheckCircle2 : t.type === 'error' ? AlertCircle : Info;
+          return (
+            <div key={t.id} className={`toast ${t.type}`} role={t.type === 'error' ? 'alert' : 'status'}>
+              <Icon size={18} className="toast-icon" />
+              <div className="toast-content">{t.message}</div>
+              <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="Cerrar notificación">
+                <X size={15} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+export const useToast = () => {
+  const ctx = useContext(ToastContext);
+  if (!ctx) throw new Error('useToast debe usarse dentro de ToastProvider');
+  return ctx.toast;
+};

@@ -1,148 +1,124 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Mail, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react';
+import AuthShell from '../components/AuthShell';
+import { Alert, Button, Field, Input } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { Mail, Lock, ArrowRight, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
+import { useCompany } from '../context/CompanyContext';
+import { useToast } from '../context/ToastContext';
+import { isEmail } from '../lib/format';
 
 export default function Login() {
-  const [form, setForm] = useState({ email: '', password: '' });
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [visible, setVisible] = useState(false);
   const { login } = useAuth();
+  const { refreshCompanies } = useCompany();
+  const toast = useToast();
   const navigate = useNavigate();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    const t = setTimeout(() => setVisible(true), 80);
-    return () => clearTimeout(t);
-  }, []);
-
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     setError('');
-    setLoading(true);
-    try {
-      await login(form.email, form.password);
-      navigate('/empresas');
-    } catch (err) {
-      setError(err.response?.data?.message || 'Credenciales inválidas');
-    } finally {
-      setLoading(false);
+    if (!isEmail(email)) {
+      setError('Ingresa un correo electrónico válido.');
+      return;
     }
+    if (!password) {
+      setError('Ingresa tu contraseña.');
+      return;
+    }
+    setLoading(true);
+    const result = await login(email, password);
+    setLoading(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    toast.success(`Bienvenido${result.companies?.length ? ' · Selecciona una empresa' : ''}`);
+    refreshCompanies().catch(() => {});
+    navigate('/empresas', { replace: true });
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Decoración sutil */}
-      <div className="absolute top-0 left-1/4 w-96 h-96 bg-blue-200/40 rounded-full blur-3xl" />
-      <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-indigo-200/30 rounded-full blur-3xl" />
+    <AuthShell
+      title="Iniciar sesión"
+      subtitle="Accede con tu cuenta para gestionar la contabilidad de tus empresas."
+    >
+      <form onSubmit={submit} noValidate>
+        {error && <Alert tone="danger" className="mb-16" style={{ marginBottom: 16 }}>{error}</Alert>}
 
-      <div
-        className={`relative w-full max-w-md transition-all duration-700 ease-out ${
-          visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
-        }`}
-      >
-        {/* Logo y branding */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-2xl shadow-lg shadow-blue-500/30 mb-4">
-            <Sparkles className="w-7 h-7 text-white" />
+        <Field
+          label="Correo electrónico"
+          required
+          hint="Usa el email con el que fue creada tu cuenta (ej. nombre@empresa.com)."
+        >
+          <div className="input-affix">
+            <Mail size={16} />
+            <Input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="nombre@empresa.com"
+              autoComplete="email"
+              autoFocus
+              error={Boolean(error)}
+            />
           </div>
-          <h1 className="text-3xl font-bold text-slate-900 tracking-tight">ContadorApp</h1>
-          <p className="text-sm text-slate-500 mt-1">Contabilidad inteligente para Ecuador</p>
-        </div>
+        </Field>
 
-        {/* Card */}
-        <div className="bg-white rounded-3xl shadow-xl shadow-slate-200/50 p-8 border border-slate-100">
-          <div className="mb-6">
-            <h2 className="text-xl font-semibold text-slate-900">Iniciar sesión</h2>
-            <p className="text-sm text-slate-500 mt-1">Accede a tu panel de contabilidad</p>
-          </div>
-
-          {error && (
-            <div className="mb-5 flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl text-sm">
-              <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Correo electrónico
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                  type="email"
-                  required
-                  placeholder="tu@correo.com"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  className="w-full pl-10 pr-4 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all bg-slate-50/50 focus:bg-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Contraseña
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  className="w-full pl-10 pr-4 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all bg-slate-50/50 focus:bg-white"
-                />
-              </div>
-            </div>
-
+        <Field
+          label="Contraseña"
+          required
+          hint="Ingresa tu contraseña. Si la olvidaste, usa el enlace de recuperación."
+        >
+          <div className="input-affix" style={{ position: 'relative' }}>
+            <Lock size={16} />
+            <Input
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              autoComplete="current-password"
+              style={{ paddingRight: 40 }}
+              error={Boolean(error)}
+            />
             <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-medium py-2.5 rounded-xl transition-all shadow-lg shadow-blue-500/20 hover:shadow-blue-500/40 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 group"
+              type="button"
+              onClick={() => setShowPassword((s) => !s)}
+              aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              style={{
+                position: 'absolute',
+                right: 9,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                border: 0,
+                background: 'transparent',
+                color: 'var(--text-tertiary)',
+                display: 'inline-flex',
+                padding: 4,
+              }}
             >
-              {loading ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
-                  Ingresando...
-                </>
-              ) : (
-                <>
-                  Entrar
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                </>
-              )}
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
-          </form>
+          </div>
+        </Field>
 
-          <p className="text-center text-xs text-slate-400 mt-6">
-            ¿Necesitas una cuenta? Contacta al administrador.
-          </p>
+        <div className="row between" style={{ marginTop: 4, marginBottom: 18 }}>
+          <span className="small muted">¿Problemas para ingresar?</span>
+          <Link to="/forgot-password" className="small strong">Recuperar contraseña</Link>
         </div>
 
-        {/* Features mini */}
-        <div className="mt-6 grid grid-cols-3 gap-3 text-center">
-          {['SRI certificado', 'Multiempresa', 'Reportes NIIF'].map((f, i) => (
-            <div
-              key={i}
-              className={`flex flex-col items-center gap-1 transition-all duration-500 ${
-                visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
-              }`}
-              style={{ transitionDelay: `${300 + i * 100}ms` }}
-            >
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-              <span className="text-[11px] text-slate-500">{f}</span>
-            </div>
-          ))}
-        </div>
+        <Button type="submit" variant="primary" size="lg" className="btn-block" loading={loading}>
+          Ingresar <ArrowRight size={16} />
+        </Button>
+      </form>
 
-        <p className="text-center text-[10px] text-slate-400 mt-6">
-          © 2026 ContadorApp · Desarrollado por Roddy Ismael Ozaeta Cedeño · RUC: 1314899178001
-        </p>
+      <div className="mt-20 small muted center">
+        ¿No tienes cuenta? Solicita al administrador del sistema que cree tu usuario.
       </div>
-    </div>
+    </AuthShell>
   );
 }

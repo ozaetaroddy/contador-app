@@ -1,189 +1,377 @@
-import { NavLink, useNavigate } from 'react-router-dom';
-import { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  LayoutDashboard, FileText, ShoppingCart, FileMinus, FilePlus, Truck, Receipt,
+  Users, Package, ListTree, BookOpen, Landmark, BarChart3, ShieldCheck, Settings,
+  LogOut, Moon, Sun, Plus, Menu, X, Building2, Bell, User, ChevronRight,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCompany } from '../context/CompanyContext';
-import {
-  LayoutDashboard, FileText, Users, UploadCloud, ShieldCheck, Settings,
-  Building2, LogOut, Menu, X, ChevronDown, Receipt, BookOpen,
-  Calculator, ClipboardList, Briefcase, PieChart, Sparkles, Repeat,
-  Package, Landmark, Send, FileX
-} from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
+import { useToast } from '../context/ToastContext';
+import api from '../api/client';
+import { initials, companyRoleLabel, formatDateTime, pickContactName } from '../lib/format';
+import { IconButton, Spinner } from './ui';
 
-const NAV = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/facturas', label: 'Facturas', icon: FileText },
-  { to: '/notas-credito', label: 'Notas de crédito', icon: FileX },
-  { to: '/emitir', label: 'Emitir al SRI', icon: UploadCloud },
-  { to: '/productos', label: 'Productos', icon: Package },
-  { to: '/contactos', label: 'Contactos', icon: Users },
-  { section: 'Contabilidad' },
-  { to: '/retenciones', label: 'Retenciones', icon: Receipt },
-  { to: '/plan-cuentas', label: 'Plan de cuentas', icon: BookOpen },
-  { to: '/asientos', label: 'Libro diario', icon: Calculator },
-  { to: '/conciliacion', label: 'Conciliación bancaria', icon: Landmark },
-  { section: 'Reportes' },
-  { to: '/reportes', label: 'Reportes SRI', icon: ClipboardList },
-  { to: '/nomina', label: 'Nómina', icon: Briefcase },
-  { to: '/estados-financieros', label: 'Estados financieros', icon: PieChart },
-  { section: 'Configuración' },
-  { to: '/certificado', label: 'Certificado', icon: ShieldCheck },
-  { to: '/ajustes', label: 'Ajustes', icon: Settings },
+const NAV_GROUPS = [
+  {
+    label: 'Principal',
+    items: [{ to: '/', label: 'Inicio', icon: LayoutDashboard, end: true }],
+  },
+  {
+    label: 'Ventas',
+    items: [
+      { to: '/facturas', label: 'Facturas de venta', icon: FileText },
+      { to: '/notas-credito', label: 'Notas de crédito', icon: FileMinus },
+      { to: '/notas-debito', label: 'Notas de débito', icon: FilePlus },
+      { to: '/guias-remision', label: 'Guías de remisión', icon: Truck },
+    ],
+  },
+  {
+    label: 'Compras',
+    items: [
+      { to: '/compras', label: 'Facturas de compra', icon: ShoppingCart },
+      { to: '/retenciones', label: 'Retenciones', icon: Receipt },
+    ],
+  },
+  {
+    label: 'Terceros e inventario',
+    items: [
+      { to: '/contactos', label: 'Contactos', icon: Users },
+      { to: '/productos', label: 'Productos e inventario', icon: Package },
+    ],
+  },
+  {
+    label: 'Contabilidad',
+    items: [
+      { to: '/plan-cuentas', label: 'Plan de cuentas', icon: ListTree },
+      { to: '/asientos', label: 'Asientos contables', icon: BookOpen },
+      { to: '/bancos', label: 'Bancos y conciliación', icon: Landmark },
+      { to: '/reportes', label: 'Reportes', icon: BarChart3 },
+    ],
+  },
+  {
+    label: 'Configuración',
+    items: [
+      { to: '/configuracion', label: 'Empresa y usuarios', icon: Settings },
+      { to: '/certificado', label: 'Certificado SRI', icon: ShieldCheck },
+    ],
+  },
 ];
 
-export default function Layout({ children }) {
+const PAGE_TITLES = [
+  ['/facturas/nueva', 'Nueva factura de venta'],
+  ['/compras/nueva', 'Nueva factura de compra'],
+  ['/facturas/', 'Detalle de factura'],
+  ['/compras/', 'Detalle de factura de compra'],
+  ['/facturas', 'Facturas de venta'],
+  ['/compras', 'Facturas de compra'],
+  ['/notas-credito', 'Notas de crédito'],
+  ['/notas-debito', 'Notas de débito'],
+  ['/guias-remision', 'Guías de remisión'],
+  ['/retenciones', 'Retenciones'],
+  ['/contactos', 'Contactos'],
+  ['/productos', 'Productos e inventario'],
+  ['/plan-cuentas', 'Plan de cuentas'],
+  ['/asientos', 'Asientos contables'],
+  ['/bancos', 'Bancos y conciliación'],
+  ['/reportes', 'Reportes'],
+  ['/configuracion', 'Configuración'],
+  ['/certificado', 'Certificado digital SRI'],
+];
+
+export default function Layout() {
   const { user, logout } = useAuth();
-  const { activeCompany, setActiveCompany } = useCompany();
+  const { activeCompany } = useCompany();
+  const { theme, toggleTheme } = useTheme();
+  const toast = useToast();
   const navigate = useNavigate();
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [companyMenu, setCompanyMenu] = useState(false);
+  const location = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [unread, setUnread] = useState(0);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const notifRef = useRef(null);
+
+  useEffect(() => {
+    setSidebarOpen(false);
+    setNotifOpen(false);
+  }, [location.pathname]);
+
+  const loadNotifications = useCallback(async () => {
+    setNotifLoading(true);
+    try {
+      const { data } = await api.get('/auth/me/notifications');
+      setNotifications(data?.data || []);
+      setUnread(data?.unreadCount || 0);
+    } catch {
+      /* silencioso: no bloquear la navegación */
+    } finally {
+      setNotifLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    loadNotifications();
+  }, [user, loadNotifications]);
+
+  useEffect(() => {
+    if (!notifOpen) return undefined;
+    const onDown = (e) => {
+      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [notifOpen]);
+
+  const markRead = async (n) => {
+    if (n.read) return;
+    try {
+      await api.patch(`/auth/me/notifications/${n._id}/read`);
+      setNotifications((prev) => prev.map((x) => (x._id === n._id ? { ...x, read: true } : x)));
+      setUnread((u) => Math.max(0, u - 1));
+    } catch (error) {
+      toast.error('No se pudo marcar la notificación como leída.');
+    }
+  };
+
+  const title = PAGE_TITLES.find(([prefix]) =>
+    prefix.endsWith('/') ? location.pathname.startsWith(prefix) : location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)
+  )?.[1] || 'ContadorApp';
 
   const handleLogout = () => {
     logout();
-    setActiveCompany(null);
-    navigate('/login');
+    toast.info('Sesión cerrada correctamente.');
+    navigate('/login', { replace: true });
   };
 
-  const switchCompany = () => {
-    setCompanyMenu(false);
-    navigate('/empresas');
-  };
-
-  const SidebarContent = () => (
-    <>
-      <div className="p-5 border-b border-slate-800/50">
-        <div className="flex items-center gap-2.5 mb-4">
-          <div className="w-9 h-9 bg-gradient-to-br from-blue-500 to-emerald-500 rounded-xl flex items-center justify-center shadow-lg shadow-blue-500/30">
-            <Sparkles className="w-5 h-5 text-white" />
+  return (
+    <div className="app-shell">
+      <div
+        className={`sidebar-overlay ${sidebarOpen ? 'open' : ''}`}
+        onClick={() => setSidebarOpen(false)}
+      />
+      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
+        <div className="sidebar-brand">
+          <div className="brand-mark">
+            <BarChart3 size={20} />
           </div>
-          <div>
-            <h1 className="text-base font-bold text-white leading-tight">ContadorApp</h1>
-            <p className="text-[10px] text-slate-400">Contabilidad EC</p>
+          <div className="grow">
+            <div className="brand-name">ContadorApp</div>
+            <div className="brand-sub">Contabilidad &amp; SRI Ecuador</div>
           </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon topbar-menu"
+            style={{ display: sidebarOpen ? 'inline-flex' : undefined }}
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Cerrar menú"
+          >
+            <X size={18} />
+          </button>
         </div>
 
         {activeCompany && (
-          <div className="relative">
-            <button
-              onClick={() => setCompanyMenu(!companyMenu)}
-              className="w-full bg-slate-800/50 hover:bg-slate-800 border border-slate-700 rounded-xl p-3 flex items-center gap-2.5 text-left transition"
+          <button
+            type="button"
+            className="sidebar-company"
+            onClick={() => navigate('/empresas')}
+            title="Cambiar o administrar empresas"
+          >
+            <span
+              className="company-dot"
+              style={{ background: activeCompany.color || '#0071e3' }}
             >
-              <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
-                style={{ backgroundColor: `${activeCompany.color}30`, color: activeCompany.color }}
-              >
-                <Building2 className="w-4 h-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium text-white truncate">
-                  {activeCompany.nombreComercial || activeCompany.razonSocial}
-                </p>
-                <p className="text-[10px] text-slate-400 truncate">RUC: {activeCompany.ruc}</p>
-              </div>
-              <ChevronDown
-                className={`w-4 h-4 text-slate-400 transition-transform ${companyMenu ? 'rotate-180' : ''}`}
-              />
-            </button>
-            {companyMenu && (
-              <div className="absolute top-full left-0 right-0 mt-1 bg-slate-800 border border-slate-700 rounded-xl overflow-hidden shadow-xl z-20">
-                <button
-                  onClick={switchCompany}
-                  className="w-full px-3 py-2.5 text-left text-sm text-slate-200 hover:bg-slate-700 flex items-center gap-2"
-                >
-                  <Repeat className="w-4 h-4" />
-                  Cambiar empresa
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-        {NAV.map((item, i) => {
-          if (item.section) {
-            return (
-              <p
-                key={i}
-                className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider px-3 pt-4 pb-1"
-              >
-                {item.section}
-              </p>
-            );
-          }
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              onClick={() => setMobileOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`
-              }
-            >
-              <Icon className="w-4 h-4 flex-shrink-0" />
-              <span className="truncate">{item.label}</span>
-            </NavLink>
-          );
-        })}
-      </nav>
-
-      <div className="p-3 border-t border-slate-800/50">
-        <div className="px-2 py-2 mb-2">
-          <p className="text-[10px] text-slate-500 uppercase">Conectado</p>
-          <p className="text-sm font-medium text-white truncate">{user?.name}</p>
-          <p className="text-xs text-slate-500 truncate">{user?.email}</p>
-        </div>
-        <button
-          onClick={handleLogout}
-          className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 rounded-lg transition"
-        >
-          <LogOut className="w-4 h-4" />
-          Cerrar sesión
-        </button>
-      </div>
-    </>
-  );
-
-  return (
-    <div className="min-h-screen flex bg-slate-50">
-      <div className="hidden md:flex flex-col w-64 bg-slate-900 min-h-screen">
-        <SidebarContent />
-      </div>
-
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
-          <div className="relative z-10 w-64 h-full bg-slate-900 flex flex-col">
-            <button
-              onClick={() => setMobileOpen(false)}
-              className="absolute top-4 right-4 text-white p-1"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <SidebarContent />
-          </div>
-        </div>
-      )}
-
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="md:hidden bg-white border-b px-4 py-3 flex items-center justify-between sticky top-0 z-30">
-          <button onClick={() => setMobileOpen(true)} className="text-slate-700">
-            <Menu className="w-6 h-6" />
+              {initials(activeCompany.nombreComercial || activeCompany.razonSocial)}
+            </span>
+            <span className="grow" style={{ minWidth: 0 }}>
+              <strong>{activeCompany.nombreComercial || activeCompany.razonSocial}</strong>
+              <span>RUC {activeCompany.ruc}</span>
+            </span>
+            <ChevronRight size={14} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
           </button>
-          <span className="font-semibold text-slate-900">ContadorApp</span>
-          <div className="w-6" />
+        )}
+
+        <nav className="sidebar-nav">
+          {NAV_GROUPS.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <div className="nav-group-label">{group.label}</div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                  >
+                    <Icon size={16} />
+                    <span>{item.label}</span>
+                  </NavLink>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="sidebar-user">
+            <div className="avatar">{initials(user?.name)}</div>
+            <div className="sidebar-user-info">
+              <strong>{user?.name || 'Usuario'}</strong>
+              <span>{user?.email}</span>
+            </div>
+            <IconButton icon={LogOut} label="Cerrar sesión" onClick={handleLogout} />
+          </div>
+        </div>
+      </aside>
+
+      <div className="main-area">
+        <header className="topbar">
+          <div className="row gap-8">
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon topbar-menu"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Abrir menú"
+            >
+              <Menu size={19} />
+            </button>
+            <span className="topbar-title">{title}</span>
+          </div>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => navigate('/facturas/nueva')}
+            >
+              <Plus size={15} /> <span className="nowrap">Nueva factura</span>
+            </button>
+
+            <div style={{ position: 'relative' }} ref={notifRef}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => {
+                  setNotifOpen((o) => !o);
+                  if (!notifOpen) loadNotifications();
+                }}
+                aria-label="Notificaciones"
+                title="Notificaciones"
+                style={{ position: 'relative' }}
+              >
+                <Bell size={17} />
+                {unread > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 4,
+                      right: 3,
+                      minWidth: 16,
+                      height: 16,
+                      borderRadius: 99,
+                      background: 'var(--danger)',
+                      color: '#fff',
+                      fontSize: 9.5,
+                      fontWeight: 700,
+                      display: 'grid',
+                      placeItems: 'center',
+                      padding: '0 4px',
+                    }}
+                  >
+                    {unread > 9 ? '9+' : unread}
+                  </span>
+                )}
+              </button>
+              {notifOpen && (
+                <div
+                  className="card"
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 44,
+                    width: 'min(360px, calc(100vw - 32px))',
+                    zIndex: 80,
+                    boxShadow: 'var(--shadow-lg)',
+                  }}
+                >
+                  <div className="card-header bordered" style={{ paddingTop: 14, paddingBottom: 12 }}>
+                    <div>
+                      <h3 className="card-title">Notificaciones</h3>
+                      <p className="card-subtitle">{unread} sin leer</p>
+                    </div>
+                    <IconButton icon={X} label="Cerrar" size="sm" onClick={() => setNotifOpen(false)} />
+                  </div>
+                  <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+                    {notifLoading && notifications.length === 0 ? (
+                      <div className="loading-inline" style={{ padding: 24 }}><Spinner /></div>
+                    ) : notifications.length === 0 ? (
+                      <div style={{ padding: '24px 18px', fontSize: 12.5, color: 'var(--text-secondary)', textAlign: 'center' }}>
+                        No tienes notificaciones por ahora.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <button
+                          key={n._id}
+                          type="button"
+                          onClick={() => markRead(n)}
+                          style={{
+                            display: 'block',
+                            width: '100%',
+                            textAlign: 'left',
+                            border: 0,
+                            borderBottom: '1px solid var(--border)',
+                            background: n.read ? 'transparent' : 'var(--accent-soft)',
+                            padding: '11px 16px',
+                            cursor: n.read ? 'default' : 'pointer',
+                          }}
+                        >
+                          <div className="row between top">
+                            <strong style={{ fontSize: 12.5 }}>{n.title || 'Notificación'}</strong>
+                            {!n.read && <span className="status-dot" style={{ color: 'var(--accent)' }} />}
+                          </div>
+                          <div className="small muted" style={{ marginTop: 2, lineHeight: 1.45 }}>
+                            {n.message || n.body || ''}
+                          </div>
+                          <div className="xsmall tertiary" style={{ marginTop: 4 }}>
+                            {formatDateTime(n.createdAt)}
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <IconButton
+              icon={theme === 'dark' ? Sun : Moon}
+              label={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+              onClick={toggleTheme}
+            />
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => navigate('/configuracion')}
+              title="Mi perfil"
+              style={{ paddingLeft: 4, paddingRight: 8 }}
+            >
+              <span className="avatar" style={{ width: 28, height: 28, fontSize: 10.5 }}>
+                {initials(user?.name)}
+              </span>
+              <span className="nowrap" style={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {user?.name?.split(' ')[0] || 'Perfil'}
+              </span>
+            </button>
+          </div>
         </header>
 
-        <main className="flex-1 p-4 md:p-6 overflow-y-auto">{children}</main>
-
-        <footer className="text-center text-xs text-slate-500 py-3 border-t bg-white print:hidden">
-          © 2026 ContadorApp · Desarrollado por <strong>Roddy Ismael Ozaeta Cedeño</strong> · RUC: 1314899178001
-        </footer>
+        <main className="content">
+          <Outlet />
+        </main>
       </div>
     </div>
   );
