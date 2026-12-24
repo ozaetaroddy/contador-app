@@ -226,7 +226,7 @@ function generateRide(invoice, company) {
               base64Data = logoBase64.split(',')[1];
             }
             const logoBuffer = Buffer.from(base64Data, 'base64');
-            doc.image(logoBuffer, LEFT, y, { width: 50, height: 50 });
+            doc.image(logoBuffer, LEFT, y, { fit: [50, 50], align: 'left', valign: 'top' });
             logoOffsetX = 60;
           } catch (logoErr) {
             log('warn', `No se pudo cargar logo: ${logoErr.message}`);

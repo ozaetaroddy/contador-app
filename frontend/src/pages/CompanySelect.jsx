@@ -15,6 +15,7 @@ import {
 import {
   REGIMENES, companyRoleLabel, initials, isEmail, onlyDigits, regimenLabel,
 } from '../lib/format';
+import ImagePicker, { CompanyLogo, UserAvatar } from '../components/Media';
 
 const EMPTY_FORM = {
   ruc: '',
@@ -35,6 +36,7 @@ const EMPTY_FORM = {
   agenteRetencion: '',
   color: '#0071e3',
   logoUrl: '',
+  logoBase64: '',
   obligadoContabilidad: true,
 };
 
@@ -122,6 +124,7 @@ export default function CompanySelect() {
       agenteRetencion: form.agenteRetencion.trim(),
       color: form.color,
       logoUrl: form.logoUrl.trim(),
+      logoBase64: form.logoBase64 || '',
       obligadoContabilidad: form.obligadoContabilidad,
     };
     setCreatingFor(true);
@@ -158,6 +161,7 @@ export default function CompanySelect() {
           </div>
         </div>
         <div className="topbar-actions">
+          <UserAvatar user={user} size={30} />
           <Button variant="ghost" size="sm" icon={theme === 'dark' ? Sun : Moon} onClick={toggleTheme}>
             {theme === 'dark' ? 'Tema claro' : 'Tema oscuro'}
           </Button>
@@ -212,22 +216,11 @@ export default function CompanySelect() {
                   onClick={() => enter(company)}
                 >
                   <div className="row between">
-                    <span
-                      style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: 13,
-                        background: company.color || '#0071e3',
-                        color: '#fff',
-                        display: 'grid',
-                        placeItems: 'center',
-                        fontWeight: 700,
-                        fontSize: 15,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {initials(company.nombreComercial || company.razonSocial)}
-                    </span>
+                    <CompanyLogo
+                      company={company}
+                      size={44}
+                      style={{ borderRadius: 13, fontSize: 15, fontWeight: 700 }}
+                    />
                     <Badge tone={company.ambienteSRI === '2' ? 'success' : 'warning'}>
                       {company.ambienteSRI === '2' ? <Rocket size={11} /> : <FlaskConical size={11} />}
                       {company.ambienteSRI === '2' ? 'Producción' : 'Pruebas'}
@@ -430,6 +423,20 @@ export default function CompanySelect() {
 
           <div className="divider" />
           <div className="form-section-title">Contacto y actividad</div>
+          <div className="field" style={{ marginBottom: 16 }}>
+            <label className="field-label">
+              Logotipo o icono de la empresa <span className="optional">Opcional</span>
+            </label>
+            <ImagePicker
+              kind="logo"
+              value={{ url: form.logoUrl, base64: form.logoBase64 }}
+              onChange={({ url, base64 }) => {
+                setForm((prev) => ({ ...prev, logoUrl: url, logoBase64: base64 }));
+              }}
+              fallback={initials(form.nombreComercial || form.razonSocial || '?')}
+              description="Sube un logo desde tu dispositivo (PNG o JPG) o elige un icono del sistema. Se usará en el RIDE de las facturas y en la aplicación."
+            />
+          </div>
           <div className="form-grid">
             <Field label="Correo electrónico" hint="Correo de contacto de la empresa. Se usa para notificaciones y aparece en el RIDE.">
               <Input

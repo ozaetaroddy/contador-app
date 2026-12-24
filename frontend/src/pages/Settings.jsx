@@ -17,6 +17,7 @@ import {
   Spinner, Switch, Tabs, Textarea,
 } from '../components/ui';
 import { CreatorFooter, InfoGrid } from '../components/shared';
+import ImagePicker, { UserAvatar } from '../components/Media';
 import {
   COMPANY_ROLES, GLOBAL_ROLES, REGIMENES, companyRoleLabel, formatDate,
   formatDateTime, globalRoleLabel, initials, isEmail, onlyDigits, regimenLabel,
@@ -32,6 +33,7 @@ function ProfileTab() {
     phone: user?.phone || '',
     mobile: user?.mobile || '',
     avatarUrl: user?.avatarUrl || '',
+    avatarBase64: user?.avatarBase64 || '',
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -46,8 +48,9 @@ function ProfileTab() {
       phone: user?.phone || '',
       mobile: user?.mobile || '',
       avatarUrl: user?.avatarUrl || '',
+      avatarBase64: user?.avatarBase64 || '',
     });
-  }, [user?.id, user?.name, user?.phone, user?.mobile, user?.avatarUrl]);
+  }, [user?.id, user?.name, user?.phone, user?.mobile, user?.avatarUrl, user?.avatarBase64]);
 
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -65,6 +68,7 @@ function ProfileTab() {
         phone: form.phone.trim(),
         mobile: form.mobile.trim(),
         avatarUrl: form.avatarUrl.trim(),
+        avatarBase64: form.avatarBase64 || '',
       });
       if (data?.user) updateUserLocal(data.user);
       else await refreshUser();
@@ -152,14 +156,20 @@ function ProfileTab() {
               >
                 <Input value={form.mobile} onChange={(e) => set('mobile', e.target.value)} placeholder="Ej. 099 123 4567" maxLength={30} />
               </Field>
-              <Field
-                label="URL de foto de perfil"
-                optional
-                hint="Enlace público a una imagen (https://…). Se muestra en la barra lateral; si se deja vacía se usan tus iniciales."
-                className="span-2"
-              >
-                <Input value={form.avatarUrl} onChange={(e) => set('avatarUrl', e.target.value)} placeholder="https://…" maxLength={500} />
-              </Field>
+              <div className="field span-2">
+                <label className="field-label">
+                  Foto de perfil <span className="optional">Opcional</span>
+                </label>
+                <ImagePicker
+                  kind="avatar"
+                  value={{ url: form.avatarUrl, base64: form.avatarBase64 }}
+                  onChange={({ url, base64 }) => {
+                    setForm((prev) => ({ ...prev, avatarUrl: url, avatarBase64: base64 }));
+                  }}
+                  fallback={initials(form.name || user?.name || '?')}
+                  description="Sube una foto desde tu dispositivo o elige un avatar del sistema. Se muestra en la barra lateral, en la barra superior y en los listados de usuarios; si no eliges una, se usan tus iniciales."
+                />
+              </div>
             </div>
             <div className="row gap-12 mt-16" style={{ marginTop: 16, flexWrap: 'wrap' }}>
               <Button variant="primary" type="submit" icon={Save} loading={saving}>
@@ -270,6 +280,7 @@ function companyToForm(company) {
     agenteRetencion: company?.agenteRetencion || '',
     color: company?.color || '#0071e3',
     logoUrl: company?.logoUrl || '',
+    logoBase64: company?.logoBase64 || '',
     obligadoContabilidad: company?.obligadoContabilidad !== false,
     address: { ...EMPTY_ADDRESS, ...(company?.address || {}) },
     settings: { ...EMPTY_SETTINGS, ...(company?.settings || {}) },
@@ -365,6 +376,7 @@ function CompanyTab() {
       agenteRetencion: form.agenteRetencion.trim(),
       color: form.color,
       logoUrl: form.logoUrl.trim(),
+      logoBase64: form.logoBase64 || '',
       obligadoContabilidad: form.obligadoContabilidad,
       address: {
         provincia: form.address.provincia.trim(),
@@ -639,9 +651,21 @@ function CompanyTab() {
               <Field label="Sitio web" optional hint="Dirección web de la empresa (ej. https://miempresa.com).">
                 <Input value={form.website} onChange={(e) => set('website', e.target.value)} maxLength={300} disabled={ro} placeholder="https://…" />
               </Field>
-              <Field label="URL del logotipo" optional hint="Enlace a una imagen del logotipo que se muestra en documentos y reportes (opcional).">
-                <Input value={form.logoUrl} onChange={(e) => set('logoUrl', e.target.value)} maxLength={500} disabled={ro} placeholder="https://…" />
-              </Field>
+              <div className="field span-2">
+                <label className="field-label">
+                  Logotipo o icono de la empresa <span className="optional">Opcional</span>
+                </label>
+                <ImagePicker
+                  kind="logo"
+                  value={{ url: form.logoUrl, base64: form.logoBase64 }}
+                  onChange={({ url, base64 }) => {
+                    setForm((prev) => ({ ...prev, logoUrl: url, logoBase64: base64 }));
+                  }}
+                  disabled={ro}
+                  fallback={initials(form.nombreComercial || form.razonSocial || '?')}
+                  description="Sube un logo desde tu dispositivo (PNG o JPG) o elige un icono del sistema. Se incrusta automáticamente en el RIDE de facturas, notas de crédito/débito y guías de remisión, y se muestra en la barra lateral y en las tarjetas de empresa."
+                />
+              </div>
               <Field
                 label="Color de la empresa"
                 hint="Color de identificación visual en la aplicación (formato hexadecimal #RRGGBB)."
@@ -954,9 +978,11 @@ function MembersTab() {
                     <tr key={uid}>
                       <td>
                         <div className="row gap-8">
-                          <span className="avatar" style={{ width: 30, height: 30, fontSize: 11 }}>
-                            {initials(m.user?.name || m.user?.email || '?')}
-                          </span>
+                          <UserAvatar
+                            user={{ name: m.user?.name, email: m.user?.email, avatarUrl: m.user?.avatarUrl, avatarBase64: m.user?.avatarBase64 }}
+                            size={30}
+                            style={{ fontSize: 11 }}
+                          />
                           <div>
                             <span className="strong" style={{ fontWeight: 550 }}>{m.user?.name || 'Usuario'}</span>
                             {isSelf && <span className="sub">Tú</span>}
@@ -1679,9 +1705,11 @@ function UsersTab() {
                     <tr key={u._id}>
                       <td>
                         <div className="row gap-8">
-                          <span className="avatar" style={{ width: 30, height: 30, fontSize: 11 }}>
-                            {initials(u.name || u.email || '?')}
-                          </span>
+                          <UserAvatar
+                            user={{ name: u.name, email: u.email, avatarUrl: u.avatarUrl, avatarBase64: u.avatarBase64 }}
+                            size={30}
+                            style={{ fontSize: 11 }}
+                          />
                           <div>
                             <span className="strong" style={{ fontWeight: 550 }}>{u.name || 'Sin nombre'}</span>
                             {String(u._id) === String(user?.id) && <span className="sub">Tú</span>}

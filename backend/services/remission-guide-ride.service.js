@@ -181,7 +181,7 @@ function generateRemissionGuideRide(guide, company) {
             base64Data = logoBase64.split(',')[1];
           }
           const logoBuffer = Buffer.from(base64Data, 'base64');
-          doc.image(logoBuffer, 40, headerY, { width: 55, height: 55 });
+          doc.image(logoBuffer, 40, headerY, { fit: [55, 55], align: 'left', valign: 'top' });
           logoOffsetX = 65;
         } catch (logoErr) {
           log('warn', `No se pudo cargar el logo: ${logoErr.message}`);

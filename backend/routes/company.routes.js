@@ -9,6 +9,7 @@ const Contact = require('../models/Contact');
 const Product = require('../models/Product');
 const User = require('../models/User');
 const { safeRegex } = require('../utils/security');
+const { isValidImageDataUrl } = require('../utils/image');
 
 const { protect } = require('../middleware/auth.middleware');
 const { requireCompany } = require('../middleware/company.middleware');
@@ -85,6 +86,19 @@ const companyFields = {
   ambienteSRI: Joi.string().valid('1', '2'),
   address: addressSchema,
   logoUrl: Joi.string().allow('').trim().max(500),
+  logoBase64: Joi.string()
+    .allow('')
+    .max(500000)
+    .custom((value, helpers) => {
+      if (value === '') return value;
+      if (!isValidImageDataUrl(value, { allowedTypes: ['png', 'jpeg'] })) {
+        return helpers.error('any.invalid');
+      }
+      return value;
+    })
+    .messages({
+      'any.invalid': 'El logotipo debe ser una imagen PNG o JPG válida (máx. 350 KB).',
+    }),
   contribuyenteEspecial: Joi.string().allow('').trim().max(20),
   agenteRetencion: Joi.string().allow('').trim().max(20),
   settings: settingsSchema,
@@ -216,6 +230,7 @@ router.post('/', async (req, res, next) => {
       ambienteSRI: value.ambienteSRI,
       address: value.address,
       logoUrl: value.logoUrl,
+      logoBase64: value.logoBase64 || '',
       contribuyenteEspecial: value.contribuyenteEspecial,
       agenteRetencion: value.agenteRetencion,
       settings: value.settings,
@@ -342,7 +357,7 @@ router.put(
         'establecimiento', 'puntoEmision', 'direccionEstablecimiento',
         'obligadoContabilidad', 'regimen', 'email', 'phone', 'website',
         'activityCode', 'activityDescription', 'color', 'ambienteSRI',
-        'address', 'logoUrl', 'contribuyenteEspecial', 'agenteRetencion',
+        'address', 'logoUrl', 'logoBase64', 'contribuyenteEspecial', 'agenteRetencion',
         'settings',
       ];
       allowedFields.forEach((field) => {
@@ -407,8 +422,8 @@ router.get('/:id/members', requireCompany, async (req, res, next) => {
     }
     const company = await Company.findById(req.company._id)
       .select('owner members')
-      .populate('owner', 'name email avatarUrl')
-      .populate('members.user', 'name email avatarUrl active lastLoginAt')
+      .populate('owner', 'name email avatarUrl avatarBase64')
+      .populate('members.user', 'name email avatarUrl avatarBase64 active lastLoginAt')
       .lean();
     if (!company) return res.status(404).json({ message: 'Empresa no encontrada' });
 

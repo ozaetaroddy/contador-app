@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const User = require('../models/User');
 const Company = require('../models/Company');
 const { safeRegex } = require('../utils/security');
+const { isValidImageDataUrl } = require('../utils/image');
 const { protect, signToken } = require('../middleware/auth.middleware');
 const { requireAdmin } = require('../middleware/admin.middleware');
 const { sendPasswordResetEmail } = require('../services/email.service');
@@ -57,7 +58,20 @@ const updateMeSchema = Joi.object({
   phone: Joi.string().allow('').max(30).optional(),
   mobile: Joi.string().allow('').max(30).optional(),
   avatarUrl: Joi.string().allow('').max(500).optional(),
-  avatarBase64: Joi.string().allow('').max(500000).optional(),
+  avatarBase64: Joi.string()
+    .allow('')
+    .max(500000)
+    .custom((value, helpers) => {
+      if (value === '') return value;
+      if (!isValidImageDataUrl(value, { allowedTypes: ['png', 'jpeg', 'webp'] })) {
+        return helpers.error('any.invalid');
+      }
+      return value;
+    })
+    .messages({
+      'any.invalid': 'La foto de perfil debe ser una imagen PNG, JPG o WEBP válida (máx. 350 KB).',
+    })
+    .optional(),
 
   // Datos de empresa (van a Company activa, requieren header X-Company-Id)
   ruc: Joi.string().length(13).optional(),
@@ -121,6 +135,7 @@ const serializeUser = (user) => ({
   phone: user.phone,
   mobile: user.mobile,
   avatarUrl: user.avatarUrl,
+  avatarBase64: user.avatarBase64 || '',
   emailVerified: user.emailVerified,
   active: user.active,
   preferences: user.preferences,

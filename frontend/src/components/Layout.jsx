@@ -10,8 +10,9 @@ import { useCompany } from '../context/CompanyContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import api from '../api/client';
-import { initials, companyRoleLabel, formatDateTime, pickContactName } from '../lib/format';
+import { companyRoleLabel, formatDateTime, pickContactName } from '../lib/format';
 import { IconButton, Spinner } from './ui';
+import { CompanyLogo, UserAvatar } from './Media';
 
 const NAV_GROUPS = [
   {
@@ -180,12 +181,7 @@ export default function Layout() {
             onClick={() => navigate('/empresas')}
             title="Cambiar o administrar empresas"
           >
-            <span
-              className="company-dot"
-              style={{ background: activeCompany.color || '#0071e3' }}
-            >
-              {initials(activeCompany.nombreComercial || activeCompany.razonSocial)}
-            </span>
+            <CompanyLogo company={activeCompany} size={30} />
             <span className="grow" style={{ minWidth: 0 }}>
               <strong>{activeCompany.nombreComercial || activeCompany.razonSocial}</strong>
               <span>RUC {activeCompany.ruc}</span>
@@ -218,7 +214,7 @@ export default function Layout() {
 
         <div className="sidebar-footer">
           <div className="sidebar-user">
-            <div className="avatar">{initials(user?.name)}</div>
+            <UserAvatar user={user} size={32} />
             <div className="sidebar-user-info">
               <strong>{user?.name || 'Usuario'}</strong>
               <span>{user?.email}</span>
@@ -359,9 +355,7 @@ export default function Layout() {
               title="Mi perfil"
               style={{ paddingLeft: 4, paddingRight: 8 }}
             >
-              <span className="avatar" style={{ width: 28, height: 28, fontSize: 10.5 }}>
-                {initials(user?.name)}
-              </span>
+              <UserAvatar user={user} size={28} style={{ fontSize: 10.5 }} />
               <span className="nowrap" style={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {user?.name?.split(' ')[0] || 'Perfil'}
               </span>
