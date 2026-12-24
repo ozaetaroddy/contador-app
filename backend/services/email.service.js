@@ -28,8 +28,10 @@ const CONFIG = {
   auditBcc: process.env.SMTP_AUDIT_BCC || null,
   // App info
   appName: 'ContadorApp',
-  appDeveloper: 'Roddy Ismael Ozaeta Cedeño',
-  appDeveloperRUC: '1314899178001',
+  appDeveloper: 'Roddy Ismael Ozaeta Cedeno',
+  appDeveloperRUC: '1314899178',
+  appCompany: "Ozaeta's Electronics",
+  appYear: '2027',
 };
 
 // ─── Logger ──────────────────────────────────────────
@@ -419,7 +421,7 @@ function wrapLayout({ title, bodyHtml, company }) {
       <td style="padding:16px 24px;background:#f1f5f9;color:#64748b;font-size:11px;line-height:1.5;">
         ${footerCompany}
         <p style="font-size:11px;color:#94a3b8;margin:4px 0;">
-          Generado por ${escapeHtml(CONFIG.appName)} · Desarrollado por ${escapeHtml(CONFIG.appDeveloper)} · RUC: ${escapeHtml(CONFIG.appDeveloperRUC)}
+          Generado por ${escapeHtml(CONFIG.appName)} · Creado por ${escapeHtml(CONFIG.appDeveloper)} · RUC: ${escapeHtml(CONFIG.appDeveloperRUC)} · ${escapeHtml(CONFIG.appCompany)} · ${escapeHtml(CONFIG.appYear)}
         </p>
       </td>
     </tr>
@@ -497,7 +499,7 @@ async function sendOverdueInvoiceEmail(invoice, company) {
     '',
     '---',
     company.razonSocial ? `${company.razonSocial} · RUC: ${company.ruc || ''}` : '',
-    `Generado por ${CONFIG.appName}`,
+    `Generado por ${CONFIG.appName} · Creado por ${CONFIG.appDeveloper} · RUC: ${CONFIG.appDeveloperRUC} · ${CONFIG.appCompany} · ${CONFIG.appYear}`,
   ].filter(Boolean).join('\n');
 
   return await sendEmail({
@@ -551,7 +553,7 @@ async function sendWelcomeEmail(user, tempPassword = null) {
     `Tu cuenta en ${CONFIG.appName} ha sido creada.`,
     tempPassword ? `Email: ${user.email}\nContraseña temporal: ${tempPassword}\n\nPor seguridad, cambia tu contraseña en el primer inicio de sesión.` : '',
     '',
-    `Generado por ${CONFIG.appName}`,
+    `Generado por ${CONFIG.appName} · Creado por ${CONFIG.appDeveloper} · RUC: ${CONFIG.appDeveloperRUC} · ${CONFIG.appCompany} · ${CONFIG.appYear}`,
   ].filter(Boolean).join('\n');
 
   return await sendEmail({
@@ -611,7 +613,7 @@ async function sendPasswordResetEmail(user, resetToken, resetUrl) {
     `Este enlace expira en ${expiryMinutes} minutos.`,
     'Si no solicitaste este cambio, ignora este mensaje.',
     '',
-    `Generado por ${CONFIG.appName}`,
+    `Generado por ${CONFIG.appName} · Creado por ${CONFIG.appDeveloper} · RUC: ${CONFIG.appDeveloperRUC} · ${CONFIG.appCompany} · ${CONFIG.appYear}`,
   ].join('\n');
 
   return await sendEmail({
@@ -686,7 +688,7 @@ async function sendInvoiceAuthorizedEmail(invoice, company, ridePdfBuffer = null
     `Verifique su validez en www.sri.gob.ec`,
     '',
     company?.razonSocial ? `${company.razonSocial} · RUC: ${company.ruc || ''}` : '',
-    `Generado por ${CONFIG.appName}`,
+    `Generado por ${CONFIG.appName} · Creado por ${CONFIG.appDeveloper} · RUC: ${CONFIG.appDeveloperRUC} · ${CONFIG.appCompany} · ${CONFIG.appYear}`,
   ].filter(Boolean).join('\n');
 
   return await sendEmail({

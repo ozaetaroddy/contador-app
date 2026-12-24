@@ -264,8 +264,10 @@ app.get('/', (req, res) => {
   res.status(200).json({
     name: 'ContadorApp API',
     version: '1.0.0',
-    developer: 'Roddy Ismael Ozaeta Cedeño',
-    ruc: '1314899178001',
+    developer: 'Roddy Ismael Ozaeta Cedeno',
+    ruc: '1314899178',
+    company: "Ozaeta's Electronics",
+    year: 2027,
     status: 'online',
     docs: {
       health: '/health',

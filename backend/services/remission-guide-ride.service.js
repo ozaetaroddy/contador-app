@@ -456,7 +456,7 @@ function generateRemissionGuideRide(guide, company) {
 
         doc.fontSize(6.5).font('Helvetica').fillColor(COLORS.subtle)
           .text(
-            'Generado por ContadorApp · Desarrollado por Roddy Ismael Ozaeta Cedeño · RUC: 1314899178001',
+            "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178 · Ozaeta's Electronics · 2027",
             40, footerY + 22,
             { width: pageWidth, align: 'center' }
           );

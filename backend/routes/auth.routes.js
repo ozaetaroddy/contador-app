@@ -98,7 +98,7 @@ const updatePreferencesSchema = Joi.object({
   timezone: Joi.string().optional(),
   currency: Joi.string().length(3).optional(),
   dateFormat: Joi.string().optional(),
-  defaultCompanyId: Joi.string().optional(),
+  defaultCompanyId: Joi.string().allow('', null).optional(),
 }).min(1);
 
 const updateNotificationsSchema = Joi.object({
@@ -365,6 +365,8 @@ router.patch('/me/preferences', protect, async (req, res, next) => {
         message: error.details.map((d) => d.message).join(' | '),
       });
     }
+
+    if (value.defaultCompanyId === '') value.defaultCompanyId = null;
 
     const user = await User.findByIdAndUpdate(
       req.user._id,
