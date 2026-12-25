@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import AppLink from '../components/AppLink';
 import {
   AlertTriangle, BarChart3, Building2, CalendarDays, CheckCircle2, Clock,
   Download, FileSpreadsheet, FileText, Layers, Package, PieChart, Printer,
@@ -1548,13 +1548,13 @@ function AgingTab() {
                         {list.map((inv) => (
                           <tr key={inv._id}>
                             <td>
-                              <Link
+                              <AppLink
                                 to={`${isSale ? '/facturas' : '/compras'}/${inv._id}`}
                                 className="mono strong"
                                 style={{ color: 'var(--accent)' }}
                               >
                                 {inv.number}
-                              </Link>
+                              </AppLink>
                             </td>
                             <td>{inv.contact || '—'}</td>
                             <td className="mono">{inv.taxId || '—'}</td>

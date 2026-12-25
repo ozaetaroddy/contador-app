@@ -1,18 +1,22 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { flushSync } from 'react-dom';
 import { Mail, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react';
 import AuthShell from '../components/AuthShell';
+import AppLink from '../components/AppLink';
 import { Alert, Button, Field, Input } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
+import { useSessionTransition } from '../components/SessionTransition';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { isEmail } from '../lib/format';
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, setUser } = useAuth();
   const { refreshCompanies } = useCompany();
   const toast = useToast();
-  const navigate = useNavigate();
+  const { runTransition } = useSessionTransition();
+  const navigate = useAppNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -31,15 +35,29 @@ export default function Login() {
       return;
     }
     setLoading(true);
-    const result = await login(email, password);
-    setLoading(false);
+    const result = await login(email, password, { deferUser: true });
     if (!result.ok) {
+      setLoading(false);
       setError(result.message);
       return;
     }
-    toast.success(`Bienvenido${result.companies?.length ? ' · Selecciona una empresa' : ''}`);
-    refreshCompanies().catch(() => {});
-    navigate('/empresas', { replace: true });
+    runTransition(
+      {
+        label: 'Bienvenido',
+        sublabel: result.companies?.length
+          ? 'Preparando tus empresas…'
+          : 'Preparando tu espacio de trabajo…',
+        variant: 'login',
+      },
+      () => {
+        flushSync(() => {
+          setUser(result.user);
+          navigate('/empresas', { replace: true, motion: false });
+        });
+        toast.success(`Bienvenido${result.companies?.length ? ' · Selecciona una empresa' : ''}`);
+        refreshCompanies().catch(() => {});
+      }
+    );
   };
 
   return (
@@ -108,7 +126,7 @@ export default function Login() {
 
         <div className="row between" style={{ marginTop: 4, marginBottom: 18 }}>
           <span className="small muted">¿Problemas para ingresar?</span>
-          <Link to="/forgot-password" className="small strong">Recuperar contraseña</Link>
+          <AppLink to="/forgot-password" className="small strong">Recuperar contraseña</AppLink>
         </div>
 
         <Button type="submit" variant="primary" size="lg" className="btn-block" loading={loading}>

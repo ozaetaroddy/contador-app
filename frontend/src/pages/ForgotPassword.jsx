@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import AppLink from '../components/AppLink';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import { Mail, ArrowLeft } from 'lucide-react';
 import AuthShell from '../components/AuthShell';
 import { Alert, Button, Field, Input } from '../components/ui';
@@ -89,9 +90,9 @@ export default function ForgotPassword() {
             Enviar enlace de recuperación
           </Button>
           <div className="center mt-16">
-            <Link to="/login" className="small row" style={{ display: 'inline-flex', gap: 5 }}>
+            <AppLink to="/login" className="small row" style={{ display: 'inline-flex', gap: 5 }}>
               <ArrowLeft size={14} /> Volver al inicio de sesión
-            </Link>
+            </AppLink>
           </div>
         </form>
       )}

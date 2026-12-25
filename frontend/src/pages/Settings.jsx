@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import {
   AlertTriangle, ArrowRightLeft, Bell, Building2, CheckCircle2, Clock, Globe,
   Key, Lock, Mail, MapPin, Palette, Pencil, Phone, Plus, RefreshCw, Save,

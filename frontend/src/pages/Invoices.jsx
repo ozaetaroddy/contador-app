@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import {
   Plus, RefreshCw, FileDown, FileText, Filter, Eye, Pencil,
 } from 'lucide-react';

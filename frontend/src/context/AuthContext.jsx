@@ -43,15 +43,15 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('auth:expired', onExpired);
   }, [toast]);
 
-  const login = useCallback(async (email, password) => {
+  const login = useCallback(async (email, password, options = {}) => {
     try {
       const { data } = await api.post('/auth/login', {
         email: String(email).trim().toLowerCase(),
         password,
       });
       session.setToken(data.token);
-      setUser(data.user);
-      return { ok: true, companies: data.companies || [] };
+      if (!options.deferUser) setUser(data.user);
+      return { ok: true, companies: data.companies || [], user: data.user };
     } catch (error) {
       return { ok: false, message: errorMessage(error) };
     }

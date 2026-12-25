@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import {
   Ban, CheckCircle2, Edit3, FileMinus, FilePlus, FileText, Pencil, RefreshCw,
   Trash2, UserCheck, UserX,

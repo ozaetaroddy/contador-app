@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import {
   Ban, Download, Edit3, FileCode2, Printer, RefreshCw, Send, Trash2,
 } from 'lucide-react';

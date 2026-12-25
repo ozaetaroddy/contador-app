@@ -1,9 +1,21 @@
 import React from 'react';
-import { BarChart3, ShieldCheck, Zap, CloudOff, CheckCircle2 } from 'lucide-react';
+import { BarChart3, ShieldCheck, Zap, CloudOff, CheckCircle2, Moon, Sun } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
 
 export default function AuthShell({ children, title, subtitle }) {
+  const { theme, toggleTheme } = useTheme();
+
   return (
     <div className="auth-shell">
+      <button
+        type="button"
+        className="auth-theme-toggle"
+        onClick={toggleTheme}
+        aria-label={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+        title={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+      >
+        {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+      </button>
       <section className="auth-hero">
         <div className="auth-hero-brand">
           <span
@@ -49,6 +61,15 @@ export default function AuthShell({ children, title, subtitle }) {
       </section>
 
       <main className="auth-main">
+        <div className="auth-mobile-brand">
+          <span className="brand-mark" style={{ width: 36, height: 36 }}>
+            <BarChart3 size={18} />
+          </span>
+          <div>
+            <div className="brand-name">ContadorApp</div>
+            <div className="brand-sub">Contabilidad &amp; SRI Ecuador</div>
+          </div>
+        </div>
         <div className="auth-card">
           {title && <h2>{title}</h2>}
           {subtitle && <p>{subtitle}</p>}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import {
   TrendingUp, TrendingDown, Wallet, Clock, FileWarning, Package, FileText,
   ArrowRight, RefreshCw, CalendarDays, AlertTriangle, Receipt, CircleDollarSign,

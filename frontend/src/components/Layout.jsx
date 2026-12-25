@@ -1,5 +1,6 @@
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, FileText, ShoppingCart, FileMinus, FilePlus, Truck, Receipt,
   Users, Package, ListTree, BookOpen, Landmark, BarChart3, ShieldCheck, Settings,
@@ -13,6 +14,9 @@ import api from '../api/client';
 import { companyRoleLabel, formatDateTime, pickContactName } from '../lib/format';
 import { IconButton, Spinner } from './ui';
 import { CompanyLogo, UserAvatar } from './Media';
+import { useSessionTransition } from './SessionTransition';
+import { useAppNavigate } from '../hooks/useAppNavigate';
+import { preloadRoute } from '../routes';
 
 const NAV_GROUPS = [
   {
@@ -86,7 +90,8 @@ export default function Layout() {
   const { activeCompany } = useCompany();
   const { theme, toggleTheme } = useTheme();
   const toast = useToast();
-  const navigate = useNavigate();
+  const { runTransition } = useSessionTransition();
+  const navigate = useAppNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -142,10 +147,28 @@ export default function Layout() {
     prefix.endsWith('/') ? location.pathname.startsWith(prefix) : location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)
   )?.[1] || 'ContadorApp';
 
+  const handleNavClick = (event, to) => {
+    if (event.defaultPrevented) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(to);
+  };
+
   const handleLogout = () => {
-    logout();
-    toast.info('Sesión cerrada correctamente.');
-    navigate('/login', { replace: true });
+    runTransition(
+      {
+        label: 'Cerrando sesión',
+        sublabel: 'Hasta pronto. Tus datos están seguros.',
+        variant: 'logout',
+      },
+      () => {
+        flushSync(() => {
+          logout();
+          navigate('/login', { replace: true, motion: false });
+        });
+        toast.info('Sesión cerrada correctamente.');
+      }
+    );
   };
 
   return (
@@ -201,6 +224,9 @@ export default function Layout() {
                     key={item.to}
                     to={item.to}
                     end={item.end}
+                    onMouseEnter={() => { preloadRoute(item.to); }}
+                    onFocus={() => { preloadRoute(item.to); }}
+                    onClick={(event) => handleNavClick(event, item.to)}
                     className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
                   >
                     <Icon size={16} />
@@ -242,6 +268,7 @@ export default function Layout() {
               type="button"
               className="btn btn-primary btn-sm"
               onClick={() => navigate('/facturas/nueva')}
+              onMouseEnter={() => { preloadRoute('/facturas/nueva'); }}
             >
               <Plus size={15} /> <span className="nowrap">Nueva factura</span>
             </button>
@@ -352,6 +379,7 @@ export default function Layout() {
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={() => navigate('/configuracion')}
+              onMouseEnter={() => { preloadRoute('/configuracion'); }}
               title="Mi perfil"
               style={{ paddingLeft: 4, paddingRight: 8 }}
             >
@@ -365,15 +393,7 @@ export default function Layout() {
 
         <main className="content">
           <div className="page-transition" key={location.pathname}>
-            <Suspense
-              fallback={(
-                <div className="loading-inline" role="status" aria-live="polite">
-                  <Spinner /> Cargando pantalla…
-                </div>
-              )}
-            >
-              <Outlet />
-            </Suspense>
+            <Outlet />
           </div>
         </main>
       </div>

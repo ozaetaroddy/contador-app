@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import {
   ArrowLeft, Ban, CheckCircle2, Download, Edit3, FileCode2, FileText, Printer,
   RefreshCw, Send, Trash2, Wallet, X, AlertTriangle, Link2,

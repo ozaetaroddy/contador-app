@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import { Eye, Plus, RefreshCw, Truck } from 'lucide-react';
 import api, { cleanParams, errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';

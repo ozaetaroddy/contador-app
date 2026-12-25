@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import { Plus, Save, Trash2, X } from 'lucide-react';
 import api, { errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';

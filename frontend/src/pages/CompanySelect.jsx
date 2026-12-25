@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { flushSync } from 'react-dom';
 import {
   Building2, Plus, LogOut, Moon, Sun, CheckCircle2, AlertCircle, ArrowRight,
   RefreshCw, ShieldCheck, FlaskConical, Rocket,
@@ -17,6 +17,8 @@ import {
   REGIMENES, companyRoleLabel, initials, isEmail, onlyDigits, regimenLabel,
 } from '../lib/format';
 import ImagePicker, { CompanyLogo, UserAvatar } from '../components/Media';
+import { useSessionTransition } from '../components/SessionTransition';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 
 const EMPTY_FORM = {
   ruc: '',
@@ -42,7 +44,8 @@ const EMPTY_FORM = {
 };
 
 export default function CompanySelect() {
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
+  const { runTransition } = useSessionTransition();
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { companies, loading, refreshCompanies, selectCompany, createCompany } = useCompany();
@@ -171,12 +174,24 @@ export default function CompanySelect() {
   };
 
   const handleLogout = () => {
-    logout();
-    navigate('/login', { replace: true });
+    runTransition(
+      {
+        label: 'Cerrando sesión',
+        sublabel: 'Hasta pronto. Tus datos están seguros.',
+        variant: 'logout',
+      },
+      () => {
+        flushSync(() => {
+          logout();
+          navigate('/login', { replace: true, motion: false });
+        });
+        toast.info('Sesión cerrada correctamente.');
+      }
+    );
   };
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg)' }}>
+    <div className="company-page" style={{ minHeight: '100vh' }}>
       <header className="topbar" style={{ position: 'sticky' }}>
         <div className="row gap-12">
           <div className="brand-mark" style={{ width: 34, height: 34 }}>
