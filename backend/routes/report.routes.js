@@ -111,7 +111,9 @@ const yearMonthSchema = Joi.object({
 });
 
 const validateYearMonth = (req, res) => {
-  const { error, value } = yearMonthSchema.validate(req.query, { abortEarly: false });
+  // Validar solo year/month: cada ruta puede recibir otros parámetros propios.
+  const input = { year: req.query.year, month: req.query.month };
+  const { error, value } = yearMonthSchema.validate(input, { abortEarly: false });
   if (error) {
     res.status(400).json({
       message: error.details.map((d) => d.message).join(' | '),
@@ -127,7 +129,9 @@ const dateRangeSchema = Joi.object({
 });
 
 const validateDateRange = (req, res) => {
-  const { error, value } = dateRangeSchema.validate(req.query, { abortEarly: false });
+  // Validar solo from/to: type, groupBy, limit y otros filtros se validan en cada ruta.
+  const input = { from: req.query.from, to: req.query.to };
+  const { error, value } = dateRangeSchema.validate(input, { abortEarly: false });
   if (error) {
     res.status(400).json({
       message: error.details.map((d) => d.message).join(' | '),
