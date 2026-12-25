@@ -1,4 +1,5 @@
 const XLSX = require('xlsx');
+const { CREATOR_NAME, CREATOR_COMPANY, CREATOR_META } = require('../utils/branding');
 
 // ═══════════════════════════════════════════════════
 // Constantes
@@ -307,8 +308,9 @@ function generateExcel(data, sheetName = 'Reporte', options = {}) {
     wb.Props = {
       Title: meta.title || sheetName,
       Subject: meta.subject || `Reporte ${sheetName}`,
-      Author: meta.creator || meta.creatorName || 'ContadorApp',
-      Company: meta.company || '',
+      Author: meta.creator || meta.creatorName || CREATOR_NAME,
+      Company: meta.company || CREATOR_COMPANY,
+      Description: meta.description || CREATOR_META,
       CreatedDate: new Date(),
     };
 
@@ -372,8 +374,9 @@ function generateExcelMultiSheet(sheets, metadata = {}) {
   wb.Props = {
     Title: metadata.title || 'Reporte',
     Subject: metadata.subject || 'Reporte multi-hoja',
-    Author: metadata.creator || 'ContadorApp',
-    Company: metadata.company || '',
+    Author: metadata.creator || CREATOR_NAME,
+    Company: metadata.company || CREATOR_COMPANY,
+    Description: metadata.description || CREATOR_META,
     CreatedDate: new Date(),
   };
 

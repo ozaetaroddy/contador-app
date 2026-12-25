@@ -54,7 +54,7 @@ export default function AuthShell({ children, title, subtitle }) {
           {subtitle && <p>{subtitle}</p>}
           {children}
           <div className="auth-footer">
-            ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC 1314899178001
+            ContadorApp · Creado por Roddy Ismael Ozaeta Cedeño · RUC 1314899178001
             <br />
             Ozaeta&apos;s Electronics · 2027
           </div>

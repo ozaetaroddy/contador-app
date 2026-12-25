@@ -6,6 +6,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const morgan = require('morgan');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const mongoose = require('mongoose');
 
 // ═══════════════════════════════════════════════════
@@ -192,6 +193,33 @@ app.use(
   })
 );
 
+// ─── 5.1 Compresión gzip de respuestas JSON ──────────
+// Reduce el peso de listados y reportes en redes lentas/móviles.
+app.use((req, res, next) => {
+  const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  if (!acceptsGzip || req.method === 'HEAD') return next();
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.headersSent || res.statusCode === 204 || res.statusCode === 304) {
+      return originalJson(body);
+    }
+    try {
+      const payload = JSON.stringify(body);
+      if (typeof payload !== 'string' || payload.length < 1024) return originalJson(body);
+      if (res.getHeader('Content-Encoding')) return originalJson(body);
+      const compressed = zlib.gzipSync(payload, { level: 6 });
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Length', compressed.length);
+      res.setHeader('Vary', 'Accept-Encoding');
+      return res.end(compressed);
+    } catch {
+      return originalJson(body);
+    }
+  };
+  next();
+});
+
 // ─── 6. Rate limiting ────────────────────────────────
 // 🔧 FIX 7 + 12: bump global a 500/15min, limiter estricto para login
 const globalLimiter = rateLimit({
@@ -288,7 +316,7 @@ app.get('/', (req, res) => {
   res.status(200).json({
     name: 'ContadorApp API',
     version: '1.0.0',
-    developer: 'Roddy Ismael Ozaeta Cedeno',
+    developer: 'Roddy Ismael Ozaeta Cedeño',
     ruc: '1314899178001',
     company: "Ozaeta's Electronics",
     year: 2027,

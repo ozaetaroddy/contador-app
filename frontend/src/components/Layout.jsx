@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, FileText, ShoppingCart, FileMinus, FilePlus, Truck, Receipt,
@@ -364,7 +364,17 @@ export default function Layout() {
         </header>
 
         <main className="content">
-          <Outlet />
+          <div className="page-transition" key={location.pathname}>
+            <Suspense
+              fallback={(
+                <div className="loading-inline" role="status" aria-live="polite">
+                  <Spinner /> Cargando pantalla…
+                </div>
+              )}
+            >
+              <Outlet />
+            </Suspense>
+          </div>
         </main>
       </div>
     </div>

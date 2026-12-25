@@ -10,14 +10,14 @@ import { UNITS, money, number as fmtNumber } from '../lib/format';
 export { SearchableSelect };
 
 export const CREATOR = {
-  name: 'Roddy Ismael Ozaeta Cedeno',
+  name: 'Roddy Ismael Ozaeta Cedeño',
   ruc: '1314899178001',
   company: "Ozaeta's Electronics",
   year: '2027',
 };
 
 export const CREATOR_FOOTER =
-  "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178001 · Ozaeta's Electronics · 2027";
+  "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeño · RUC: 1314899178001 · Ozaeta's Electronics · 2027";
 
 export function CreatorFooter({ compact = false }) {
   return (

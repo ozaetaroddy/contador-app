@@ -5,7 +5,7 @@ import api, { errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
 import {
-  Alert, Button, Card, CardBody, Field, IconButton, Input, PageHeader, Select, Spinner, Textarea,
+  Alert, Button, Card, CardBody, DraftNotice, Field, IconButton, Input, PageHeader, Select, Spinner, Textarea,
 } from '../components/ui';
 import ContactPicker from '../components/ContactPicker';
 import { SearchableSelect } from '../components/shared';
@@ -13,6 +13,7 @@ import {
   IVA_RETENTION_OPTIONS, RENT_RETENTION_OPTIONS, SUSTENTO_TYPES, dateInput,
   formatDate, money, todayISO,
 } from '../lib/format';
+import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const newRentRow = (overrides = {}) => ({
@@ -36,6 +37,26 @@ const ivaPct = (codigo) => {
 const rentValor = (row) => Number(((Number(row.baseImponible || 0) * Number(row.porcentaje || 0)) / 100).toFixed(2));
 const ivaValor = (row) => Number(((Number(row.baseImponible || 0) * ivaPct(row.codigo)) / 100).toFixed(2));
 
+const initialForm = () => ({
+  date: todayISO(),
+  contact: '',
+  invoice: '',
+  sustento: { codigo: '01', numero: '', fechaEmision: '', numeroAutorizacion: '', importeTotal: '' },
+  notes: '',
+  internalNotes: '',
+  number: '',
+});
+
+const restoreRetentionForm = (saved) => {
+  const base = initialForm();
+  if (!saved || typeof saved !== 'object') return base;
+  return {
+    ...base,
+    ...saved,
+    sustento: { ...base.sustento, ...(saved.sustento || {}) },
+  };
+};
+
 export default function RetentionForm() {
   const navigate = useNavigate();
   const { id } = useParams();
@@ -44,25 +65,41 @@ export default function RetentionForm() {
   const { activeCompany } = useCompany();
   const toast = useToast();
 
-  const [form, setForm] = useState({
-    date: todayISO(),
-    contact: '',
-    invoice: '',
-    sustento: { codigo: '01', numero: '', fechaEmision: '', numeroAutorizacion: '', importeTotal: '' },
-    notes: '',
-    internalNotes: '',
-    number: '',
+  const draftStorageKey = draftKey('retention', activeCompany?._id, isEdit ? id : 'new');
+  const savedDraft = !isEdit ? loadDraft(draftStorageKey) : null;
+
+  const [form, setForm] = useState(() => restoreRetentionForm(savedDraft?.data?.form));
+  const [rentRows, setRentRows] = useState(() => {
+    const saved = savedDraft?.data?.rentRows;
+    return Array.isArray(saved) && saved.length > 0
+      ? saved.map((r) => newRentRow(r))
+      : [newRentRow()];
   });
-  const [rentRows, setRentRows] = useState([newRentRow()]);
-  const [ivaRows, setIvaRows] = useState([]);
+  const [ivaRows, setIvaRows] = useState(() => {
+    const saved = savedDraft?.data?.ivaRows;
+    return Array.isArray(saved) ? saved.map((r) => newIvaRow(r)) : [];
+  });
   const [invoices, setInvoices] = useState([]);
   const [original, setOriginal] = useState(null);
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const draft = useDraft(
+    draftStorageKey,
+    { form, rentRows, ivaRows },
+    { enabled: !isEdit }
+  );
 
   const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
   const setSustento = (key, value) => setForm((p) => ({ ...p, sustento: { ...p.sustento, [key]: value } }));
+
+  const discardDraft = () => {
+    draft.discard();
+    setForm(initialForm());
+    setRentRows([newRentRow()]);
+    setIvaRows([]);
+    setError('');
+  };
 
   useEffect(() => {
     api.get('/invoices', { params: { type: 'purchase', limit: 100 } })
@@ -243,6 +280,7 @@ export default function RetentionForm() {
         saved = data;
         toast.success('Retención creada. Ya puedes emitirla al SRI.');
       }
+      draft.clear();
       navigate(`/retenciones/${saved?._id || id}`, { replace: true });
     } catch (err) {
       setError(errorMessage(err));
@@ -268,6 +306,10 @@ export default function RetentionForm() {
         onBack={() => navigate('/retenciones')}
         backLabel="Volver a retenciones"
       />
+
+      {!isEdit && (
+        <DraftNotice restored={draft.restored} savedAt={draft.savedAt} onDiscard={discardDraft} />
+      )}
 
       {locked && (
         <Alert tone="warning" title="Esta retención ya no se puede editar" style={{ marginBottom: 14 }}>

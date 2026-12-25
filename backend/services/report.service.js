@@ -1,4 +1,10 @@
 const PDFDocument = require('pdfkit');
+const {
+  APP_NAME,
+  CREATOR_FOOTER,
+  CREATOR_META,
+  getLogoBuffer,
+} = require('../utils/branding');
 
 // ═══════════════════════════════════════════════════
 // Constantes
@@ -147,10 +153,21 @@ function generateReportPdf(title, subtitle, sections, options = {}) {
 
       const safeTitle = sanitize(title, 200);
       const safeSubtitle = sanitize(subtitle || '', 300);
-      const appName = sanitize(options.appName || 'ContadorApp', 50);
+      const appName = sanitize(options.appName || APP_NAME, 50);
       const company = options.company || {};
-      const companyName = sanitize(company.razonSocial || '', 200);
+      const companyName = sanitize(
+        company.razonSocial || company.nombreComercial || '',
+        200
+      );
+      const companyTradeName = sanitize(
+        company.nombreComercial && company.nombreComercial !== company.razonSocial
+          ? company.nombreComercial
+          : '',
+        200
+      );
       const companyRuc = sanitize(company.ruc || '', 13);
+      const companyAddress = sanitize(company.dirMatriz || '', 300);
+      const logoBuffer = getLogoBuffer(options.logoBase64 || company.logoBase64);
 
       // ─── Documento ─────────────────────────────────
       const doc = new PDFDocument({
@@ -160,9 +177,9 @@ function generateReportPdf(title, subtitle, sections, options = {}) {
         info: {
           // 🔧 FIX 14: metadata PDF
           Title: safeTitle,
-          Author: options.author || appName,
+          Author: options.author || companyName || appName,
           Subject: safeSubtitle || safeTitle,
-          Creator: `${appName} v1.0 · Roddy Ismael Ozaeta Cedeno · RUC: 1314899178001 · Ozaeta's Electronics · 2027`,
+          Creator: CREATOR_META,
           Keywords: 'reporte, contabilidad, SRI',
           CreationDate: new Date(),
         },
@@ -195,36 +212,78 @@ function generateReportPdf(title, subtitle, sections, options = {}) {
       const contentBottom = pageHeight - margins.bottom - FOOTER_HEIGHT;
 
       // ─── Helper: header + watermark ────────────────
+      // Encabezado principal: logo + razón social + RUC de la empresa emisora.
+      // El nombre del software/creador queda en el pie del documento.
       // 🔧 FIX 3: header repetido en cada página nueva
       const drawHeader = (isFirstPage) => {
         let y = doc.y;
 
         if (companyName) {
+          const topY = y;
+          const logoSize = isFirstPage ? 58 : 36;
+          let logoOffset = 0;
+
+          if (logoBuffer) {
+            try {
+              doc.image(logoBuffer, contentLeft, topY, {
+                fit: [logoSize, logoSize],
+                valign: 'top',
+              });
+              logoOffset = logoSize + 12;
+            } catch (logoErr) {
+              log('warn', `No se pudo cargar el logo del reporte: ${logoErr.message}`);
+            }
+          }
+
+          const companyX = contentLeft + logoOffset;
+          const companyWidth = contentWidth - logoOffset;
+
           doc
-            .fontSize(10)
+            .fontSize(isFirstPage ? 17 : 12)
             .font(FONTS.bold)
             .fillColor(COLORS.primary)
-            .text(companyName, contentLeft, y, { width: contentWidth, align: 'center' });
-          y = doc.y;
+            .text(companyName, companyX, topY, { width: companyWidth });
+          let textY = doc.y;
+
           if (companyRuc) {
             doc
-              .fontSize(8)
+              .fontSize(isFirstPage ? 9.5 : 8)
+              .font(FONTS.bold)
+              .fillColor(COLORS.text)
+              .text(`RUC: ${companyRuc}`, companyX, textY, { width: companyWidth });
+            textY = doc.y;
+          }
+
+          if (isFirstPage && companyTradeName) {
+            doc
+              .fontSize(8.5)
               .font(FONTS.regular)
               .fillColor(COLORS.muted)
-              .text(`RUC: ${companyRuc}`, contentLeft, y, { width: contentWidth, align: 'center' });
-            y = doc.y;
+              .text(`Nombre comercial: ${companyTradeName}`, companyX, textY, { width: companyWidth });
+            textY = doc.y;
           }
+
+          if (isFirstPage && companyAddress) {
+            doc
+              .fontSize(8.5)
+              .font(FONTS.regular)
+              .fillColor(COLORS.muted)
+              .text(`Dirección matriz: ${companyAddress}`, companyX, textY, { width: companyWidth });
+            textY = doc.y;
+          }
+
+          y = Math.max(textY, topY + (logoOffset ? logoSize : 0)) + 6;
+        } else {
+          doc
+            .fontSize(isFirstPage ? 13 : 10)
+            .font(FONTS.bold)
+            .fillColor(COLORS.primary)
+            .text(appName, contentLeft, y, { width: contentWidth, align: 'center' });
+          y = doc.y + 2;
         }
 
         doc
-          .fontSize(isFirstPage ? 14 : 11)
-          .font(FONTS.bold)
-          .fillColor(COLORS.primary)
-          .text(appName, contentLeft, y, { width: contentWidth, align: 'center' });
-        y = doc.y;
-
-        doc
-          .fontSize(isFirstPage ? 13 : 10)
+          .fontSize(isFirstPage ? 14 : 10.5)
           .font(FONTS.bold)
           .fillColor(COLORS.text)
           .text(safeTitle, contentLeft, y, { width: contentWidth, align: 'center' });
@@ -232,20 +291,20 @@ function generateReportPdf(title, subtitle, sections, options = {}) {
 
         if (safeSubtitle) {
           doc
-            .fontSize(9)
+            .fontSize(isFirstPage ? 9.5 : 8.5)
             .font(FONTS.regular)
             .fillColor(COLORS.muted)
             .text(safeSubtitle, contentLeft, y, { width: contentWidth, align: 'center' });
           y = doc.y;
         }
 
-        doc.moveDown(0.3);
+        doc.y = y + 6;
         doc
           .moveTo(contentLeft, doc.y)
           .lineTo(contentRight, doc.y)
           .strokeColor(COLORS.divider)
           .stroke();
-        doc.moveDown(0.4);
+        doc.moveDown(0.5);
       };
 
       // ─── Helper: nueva página con header ───────────
@@ -484,8 +543,7 @@ function generateReportPdf(title, subtitle, sections, options = {}) {
       const range = doc.bufferedPageRange();
       const generatedAt = formatDate(new Date());
 
-      const footerText = options.footerText
-        || "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178001 · Ozaeta's Electronics · 2027";
+      const footerText = options.footerText || CREATOR_FOOTER;
 
       for (let i = 0; i < range.count; i++) {
         doc.switchToPage(i + range.start);
@@ -493,7 +551,14 @@ function generateReportPdf(title, subtitle, sections, options = {}) {
         // Y del footer (bottom del área de contenido + espacio)
         const footerY = pageHeight - margins.bottom + 5;
 
-        // Texto del desarrollador
+        // Línea divisoria del pie
+        doc
+          .moveTo(contentLeft, footerY - 6)
+          .lineTo(contentRight, footerY - 6)
+          .strokeColor(COLORS.divider)
+          .stroke();
+
+        // Crédito del creador/software al final del reporte
         doc
           .fontSize(7)
           .font(FONTS.regular)

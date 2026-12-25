@@ -28,7 +28,7 @@ const CONFIG = {
   auditBcc: process.env.SMTP_AUDIT_BCC || null,
   // App info
   appName: 'ContadorApp',
-  appDeveloper: 'Roddy Ismael Ozaeta Cedeno',
+  appDeveloper: 'Roddy Ismael Ozaeta Cedeño',
   appDeveloperRUC: '1314899178001',
   appCompany: "Ozaeta's Electronics",
   appYear: '2027',

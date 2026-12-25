@@ -15,6 +15,12 @@ const Product = require('../models/Product');
 const Account = require('../models/Account');
 const Company = require('../models/Company');
 const { lineBase } = require('../utils/sri-tax');
+const {
+  APP_NAME,
+  CREATOR_NAME,
+  CREATOR_RUC,
+  CREATOR_COMPANY,
+} = require('../utils/branding');
 
 // Servicios opcionales (pueden no existir aún)
 let generateAtsXml, generateReportPdf, generateExcel;
@@ -891,6 +897,12 @@ router.get('/invoices/excel', async (req, res, next) => {
     const buffer = generateExcel(rows, type === 'sale' ? 'Ventas' : 'Compras', {
       allowEmpty: true,
       columns: invoiceColumns,
+      metadata: {
+        title: type === 'sale' ? 'Facturas de venta' : 'Facturas de compra',
+        subject: `Reporte emitido por ${req.company.razonSocial || APP_NAME}`,
+        creator: CREATOR_NAME,
+        company: req.company.razonSocial || CREATOR_COMPANY,
+      },
     });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Length', buffer.length);
@@ -935,6 +947,12 @@ router.get('/inventory/excel', async (req, res, next) => {
     const buffer = generateExcel(rows, 'Inventario', {
       allowEmpty: true,
       columns: inventoryColumns,
+      metadata: {
+        title: 'Inventario',
+        subject: `Reporte emitido por ${req.company.razonSocial || APP_NAME}`,
+        creator: CREATOR_NAME,
+        company: req.company.razonSocial || CREATOR_COMPANY,
+      },
     });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Length', buffer.length);
@@ -979,6 +997,12 @@ router.get('/retentions/excel', async (req, res, next) => {
     const buffer = generateExcel(rows, 'Retenciones', {
       allowEmpty: true,
       columns: retentionColumns,
+      metadata: {
+        title: 'Retenciones',
+        subject: `Reporte emitido por ${req.company.razonSocial || APP_NAME}`,
+        creator: CREATOR_NAME,
+        company: req.company.razonSocial || CREATOR_COMPANY,
+      },
     });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Length', buffer.length);
@@ -1054,9 +1078,22 @@ router.get('/:type/pdf', async (req, res, next) => {
       sections = [{ title: 'Resumen', lines: [{ text: 'Ver XML adjunto para detalle completo.' }] }];
     }
 
-    const pdf = await generateReportPdf(title, subtitle, sections);
+    const companyData = {
+      razonSocial: req.company.razonSocial,
+      nombreComercial: req.company.nombreComercial,
+      ruc: req.company.ruc,
+      dirMatriz: req.company.dirMatriz,
+      logoBase64: req.company.logoBase64,
+    };
+    const pdf = await generateReportPdf(title, subtitle, sections, {
+      company: companyData,
+      logoBase64: req.company.logoBase64,
+      appName: APP_NAME,
+      author: req.company.razonSocial || CREATOR_NAME,
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Length', pdf.length);
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Content-Disposition',
       `attachment; filename="${type}-${v.year}-${String(v.month).padStart(2, '0')}.pdf"`);
     res.send(pdf);

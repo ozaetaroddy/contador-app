@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import api, { errorMessage } from '../api/client';
+import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
 import {
-  Alert, Button, Checkbox, Field, Input, Modal, Select, Textarea,
+  Alert, Button, Checkbox, DraftNotice, Field, Input, Modal, Select, Textarea,
 } from './ui';
 import { PRODUCT_TYPES, PRODUCT_UNITS } from '../lib/format';
+import { draftKey, loadDraft, removeDraft, useDraft } from '../hooks/useDraft';
 
 const emptyForm = (overrides = {}) => ({
   code: '',
@@ -96,21 +98,54 @@ export default function ProductFormModal({
   defaults,
 }) {
   const toast = useToast();
+  const { activeCompany } = useCompany();
   const isEdit = Boolean(product?._id);
+  const draftStorageKey = draftKey('product', activeCompany?._id, isEdit ? product._id : 'new');
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [codeCheck, setCodeCheck] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [restoredAt, setRestoredAt] = useState(0);
   const defaultsRef = useRef(defaults);
   defaultsRef.current = defaults;
+  const draft = useDraft(draftStorageKey, { form }, { enabled: open && !isEdit });
 
   useEffect(() => {
     if (!open) return;
-    setForm(product?._id ? fromProduct(product) : emptyForm(defaultsRef.current || {}));
     setError('');
     setCodeCheck(null);
-  }, [open, product]);
+    draft.revive();
+    if (product?._id) {
+      setForm(fromProduct(product));
+      setRestored(false);
+      setRestoredAt(0);
+      return;
+    }
+    const base = emptyForm(defaultsRef.current || {});
+    const saved = loadDraft(draftStorageKey);
+    if (saved?.data?.form && JSON.stringify(saved.data.form) !== JSON.stringify(base)) {
+      setForm({ ...base, ...saved.data.form });
+      setRestored(true);
+      setRestoredAt(saved.savedAt || 0);
+    } else {
+      if (saved) removeDraft(draftStorageKey);
+      setForm(base);
+      setRestored(false);
+      setRestoredAt(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, product, draftStorageKey]);
+
+  const discardDraft = () => {
+    draft.discard();
+    setForm(emptyForm(defaultsRef.current || {}));
+    setRestored(false);
+    setRestoredAt(0);
+    setError('');
+    setCodeCheck(null);
+  };
 
   const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
 
@@ -214,6 +249,8 @@ export default function ProductFormModal({
         ? await api.put(`/products/${product._id}`, payload)
         : await api.post('/products', payload);
       toast.success(isEdit ? 'Producto actualizado correctamente.' : 'Producto creado correctamente.');
+      if (!isEdit) draft.clear();
+      setRestored(false);
       onSaved?.(data);
       onClose?.();
     } catch (err) {
@@ -241,6 +278,9 @@ export default function ProductFormModal({
     >
       <form id="product-form-modal" onSubmit={submit} noValidate>
         {error && <Alert tone="danger" style={{ marginBottom: 12 }}>{error}</Alert>}
+        {!isEdit && (
+          <DraftNotice restored={restored} savedAt={restoredAt} onDiscard={discardDraft} />
+        )}
 
         <div className="form-section-title">Datos principales</div>
         <div className="form-section-desc">

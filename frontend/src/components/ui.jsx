@@ -238,6 +238,34 @@ export function Alert({ tone = 'info', title, children, action, icon, className,
   );
 }
 
+export function DraftNotice({ restored, savedAt, onDiscard, label = 'Borrador restaurado' }) {
+  if (!restored) return null;
+  let detail = 'Recuperamos lo que estabas escribiendo. Se guarda automáticamente en este dispositivo.';
+  if (savedAt) {
+    try {
+      detail = `Recuperamos lo que estabas escribiendo (${new Date(savedAt).toLocaleString('es-EC')}). Se guarda automáticamente en este dispositivo.`;
+    } catch {
+      /* fecha inválida */
+    }
+  }
+  return (
+    <Alert
+      tone="info"
+      title={label}
+      className="draft-notice"
+      action={
+        onDiscard ? (
+          <Button variant="secondary" size="sm" onClick={onDiscard}>
+            Descartar borrador
+          </Button>
+        ) : null
+      }
+    >
+      <span className="small">{detail}</span>
+    </Alert>
+  );
+}
+
 export function Tabs({ tabs, value, onChange }) {
   return (
     <div className="tabs" role="tablist">

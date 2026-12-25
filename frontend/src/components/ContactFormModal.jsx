@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import api, { errorMessage } from '../api/client';
+import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
 import {
-  Alert, Button, Checkbox, Field, Input, Modal, Select, Textarea,
+  Alert, Button, Checkbox, DraftNotice, Field, Input, Modal, Select, Textarea,
 } from './ui';
+import { draftKey, loadDraft, removeDraft, useDraft } from '../hooks/useDraft';
 import {
   CONTACT_TYPES, PAYMENT_METHODS, TAX_TYPES, isEmail, onlyDigits,
 } from '../lib/format';
@@ -118,19 +120,62 @@ const fromContact = (c) => ({
 
 export default function ContactFormModal({ open, onClose, contact, defaultType = 'client', onSaved }) {
   const toast = useToast();
+  const { activeCompany } = useCompany();
   const isEdit = Boolean(contact?._id);
+  const draftStorageKey = draftKey('contact', activeCompany?._id, isEdit ? contact._id : `new-${defaultType}`);
   const [form, setForm] = useState(emptyForm({ type: defaultType }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [taxCheck, setTaxCheck] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [restoredAt, setRestoredAt] = useState(0);
+  const draft = useDraft(draftStorageKey, { form }, { enabled: open && !isEdit });
 
   useEffect(() => {
     if (!open) return;
-    setForm(contact?._id ? fromContact(contact) : emptyForm({ type: defaultType }));
     setError('');
     setTaxCheck(null);
-  }, [open, contact, defaultType]);
+    draft.revive();
+    if (contact?._id) {
+      setForm(fromContact(contact));
+      setRestored(false);
+      setRestoredAt(0);
+      return;
+    }
+    const base = emptyForm({ type: defaultType });
+    const saved = loadDraft(draftStorageKey);
+    if (
+      saved?.data?.form &&
+      JSON.stringify(saved.data.form) !== JSON.stringify(base)
+    ) {
+      setForm({
+        ...base,
+        ...saved.data.form,
+        structuredAddress: {
+          ...base.structuredAddress,
+          ...(saved.data.form.structuredAddress || {}),
+        },
+      });
+      setRestored(true);
+      setRestoredAt(saved.savedAt || 0);
+    } else {
+      if (saved) removeDraft(draftStorageKey);
+      setForm(base);
+      setRestored(false);
+      setRestoredAt(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, contact, defaultType, draftStorageKey]);
+
+  const discardDraft = () => {
+    draft.discard();
+    setForm(emptyForm({ type: defaultType }));
+    setRestored(false);
+    setRestoredAt(0);
+    setError('');
+    setTaxCheck(null);
+  };
 
   const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
   const setAddr = (key, value) =>
@@ -210,6 +255,8 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
         ? await api.put(`/contacts/${contact._id}`, payload)
         : await api.post('/contacts', payload);
       toast.success(isEdit ? 'Contacto actualizado correctamente.' : 'Contacto creado correctamente.');
+      if (!isEdit) draft.clear();
+      setRestored(false);
       onSaved?.(data);
       onClose?.();
     } catch (err) {
@@ -237,6 +284,9 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     >
       <form id="contact-form-modal" onSubmit={submit} noValidate>
         {error && <Alert tone="danger" style={{ marginBottom: 12 }}>{error}</Alert>}
+        {!isEdit && (
+          <DraftNotice restored={restored} savedAt={restoredAt} onDiscard={discardDraft} />
+        )}
 
         <div className="form-section-title">Datos generales</div>
         <div className="form-section-desc">

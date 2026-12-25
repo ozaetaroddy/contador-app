@@ -10,8 +10,9 @@ import { useCompany } from '../context/CompanyContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import {
-  Alert, Badge, Button, Checkbox, EmptyState, Field, Input, Modal, Select, Spinner,
+  Alert, Badge, Button, Checkbox, DraftNotice, EmptyState, Field, Input, Modal, Select, Spinner,
 } from '../components/ui';
+import { draftKey, loadDraft, removeDraft, useDraft } from '../hooks/useDraft';
 import {
   REGIMENES, companyRoleLabel, initials, isEmail, onlyDigits, regimenLabel,
 } from '../lib/format';
@@ -46,12 +47,16 @@ export default function CompanySelect() {
   const { theme, toggleTheme } = useTheme();
   const { companies, loading, refreshCompanies, selectCompany, createCompany } = useCompany();
   const toast = useToast();
+  const draftStorageKey = draftKey('company-create', user?.id || user?._id || 'user');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [rucCheck, setRucCheck] = useState(null);
   const [creatingFor, setCreatingFor] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [restoredAt, setRestoredAt] = useState(0);
+  const draft = useDraft(draftStorageKey, { form }, { enabled: modalOpen });
 
   useEffect(() => {
     refreshCompanies();
@@ -60,10 +65,30 @@ export default function CompanySelect() {
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
   const openCreate = () => {
-    setForm(EMPTY_FORM);
     setRucCheck(null);
     setError('');
+    draft.revive();
+    const saved = loadDraft(draftStorageKey);
+    if (saved?.data?.form && JSON.stringify(saved.data.form) !== JSON.stringify(EMPTY_FORM)) {
+      setForm({ ...EMPTY_FORM, ...saved.data.form });
+      setRestored(true);
+      setRestoredAt(saved.savedAt || 0);
+    } else {
+      if (saved) removeDraft(draftStorageKey);
+      setForm(EMPTY_FORM);
+      setRestored(false);
+      setRestoredAt(0);
+    }
     setModalOpen(true);
+  };
+
+  const discardCompanyDraft = () => {
+    draft.discard();
+    setForm(EMPTY_FORM);
+    setRestored(false);
+    setRestoredAt(0);
+    setRucCheck(null);
+    setError('');
   };
 
   const checkRuc = async () => {
@@ -132,6 +157,8 @@ export default function CompanySelect() {
     try {
       const company = await createCompany(payload);
       toast.success(`Empresa "${company.razonSocial}" creada correctamente.`);
+      draft.clear();
+      setRestored(false);
       setModalOpen(false);
       selectCompany(company);
       navigate('/', { replace: true });
@@ -290,6 +317,7 @@ export default function CompanySelect() {
       >
         <form id="create-company-form" onSubmit={submitCreate} noValidate>
           {error && <Alert tone="danger" style={{ marginBottom: 16 }}>{error}</Alert>}
+          <DraftNotice restored={restored} savedAt={restoredAt} onDiscard={discardCompanyDraft} />
 
           <div className="form-section-title">Identificación fiscal</div>
           <div className="form-grid">

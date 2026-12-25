@@ -5,15 +5,26 @@ import api, { errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
 import {
-  Alert, Button, Card, CardBody, Checkbox, Field, Input, PageHeader, Select, Spinner, Textarea,
+  Alert, Button, Card, CardBody, Checkbox, DraftNotice, Field, Input, PageHeader, Select, Spinner, Textarea,
 } from '../components/ui';
 import { SearchableSelect } from '../components/shared';
 import {
-  LineItemsEditor, TotalsBox, emptyItem, stripLineKeys, InfoGrid,
+  LineItemsEditor, TotalsBox, emptyItem, newLineKey, stripLineKeys, InfoGrid,
 } from '../components/shared';
 import {
   CREDIT_NOTE_REASONS, DEBIT_NOTE_REASONS, dateInput, formatDate, money, todayISO,
 } from '../lib/format';
+import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
+
+const initialForm = (isCredit) => ({
+  invoice: '',
+  reason: isCredit ? 'devolucion' : 'intereses',
+  reasonDetail: '',
+  date: todayISO(),
+  restoreStock: true,
+});
+
+const initialItems = () => [emptyItem()];
 
 export default function NoteForm({ kind = 'credit' }) {
   const isCredit = kind === 'credit';
@@ -26,6 +37,9 @@ export default function NoteForm({ kind = 'credit' }) {
   const { activeCompany } = useCompany();
   const toast = useToast();
 
+  const draftStorageKey = draftKey('note', kind, activeCompany?._id, isEdit ? id : 'new');
+  const savedDraft = !isEdit ? loadDraft(draftStorageKey) : null;
+
   const [invoices, setInvoices] = useState([]);
   const [products, setProducts] = useState([]);
   const [loadingInvoices, setLoadingInvoices] = useState(true);
@@ -34,14 +48,18 @@ export default function NoteForm({ kind = 'credit' }) {
   const [error, setError] = useState('');
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [original, setOriginal] = useState(null);
-  const [form, setForm] = useState({
-    invoice: '',
-    reason: isCredit ? 'devolucion' : 'intereses',
-    reasonDetail: '',
-    date: todayISO(),
-    restoreStock: true,
+  const [form, setForm] = useState(() => ({
+    ...initialForm(isCredit),
+    ...(savedDraft?.data?.form || {}),
+  }));
+  const [items, setItems] = useState(() => {
+    const saved = savedDraft?.data?.items;
+    if (Array.isArray(saved) && saved.length > 0) {
+      return saved.map((it) => ({ ...emptyItem(it), _key: it._key || newLineKey() }));
+    }
+    return initialItems();
   });
-  const [items, setItems] = useState([emptyItem()]);
+  const draft = useDraft(draftStorageKey, { form, items }, { enabled: !isEdit });
 
   const reasons = isCredit ? CREDIT_NOTE_REASONS : DEBIT_NOTE_REASONS;
 
@@ -57,9 +75,39 @@ export default function NoteForm({ kind = 'credit' }) {
         );
         setInvoices(list);
         setProducts(prodRes.data?.data || []);
+        // Rehidratar la factura seleccionada cuando se restaura un borrador.
+        if (!isEdit && savedDraft?.data?.form?.invoice) {
+          const inv = list.find(
+            (i) => String(i._id) === String(savedDraft.data.form.invoice)
+          );
+          if (inv && inv.items?.length) {
+            setSelectedInvoice(inv);
+            setItems(
+              (prev) =>
+                prev.length === 1 && !String(prev[0].description || '').trim() && !prev[0].product
+                  ? inv.items.map((it, idx) => ({
+                      ...emptyItem({
+                        product: it.product?._id || it.product || '',
+                        productCode: it.productCode || '',
+                        description: it.description || '',
+                        unit: it.unit || 'Unidad',
+                        quantity: it.quantity ?? 1,
+                        unitPrice: it.unitPrice ?? 0,
+                        discount: it.discount ?? 0,
+                        taxRate: it.taxRate ?? 15,
+                      }),
+                      _key: `inv-${idx}`,
+                    }))
+                  : prev
+            );
+          } else if (inv) {
+            setSelectedInvoice(inv);
+          }
+        }
       })
       .catch((err) => setError(errorMessage(err)))
       .finally(() => setLoadingInvoices(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCompany?._id]);
 
   const applyInvoice = useCallback((inv, fillItems = false) => {
@@ -160,6 +208,14 @@ export default function NoteForm({ kind = 'credit' }) {
 
   const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
 
+  const discardDraft = () => {
+    draft.discard();
+    setForm(initialForm(isCredit));
+    setItems(initialItems());
+    setSelectedInvoice(null);
+    setError('');
+  };
+
   const submit = async (e) => {
     e.preventDefault();
     setError('');
@@ -231,6 +287,7 @@ export default function NoteForm({ kind = 'credit' }) {
         saved = data;
         toast.success('Nota de débito creada. Ya puedes emitirla al SRI.');
       }
+      draft.clear();
       navigate(`${base}/${saved?._id || saved?.note?._id || saved?.data?._id || id}`, { replace: true });
     } catch (err) {
       setError(errorMessage(err));
@@ -262,6 +319,10 @@ export default function NoteForm({ kind = 'credit' }) {
         onBack={() => navigate(base)}
         backLabel={`Volver a ${isCredit ? 'notas de crédito' : 'notas de débito'}`}
       />
+
+      {!isEdit && (
+        <DraftNotice restored={draft.restored} savedAt={draft.savedAt} onDiscard={discardDraft} />
+      )}
 
       {editLocked && (
         <Alert tone="warning" style={{ marginBottom: 14 }}>

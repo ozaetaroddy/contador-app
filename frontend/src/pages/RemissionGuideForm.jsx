@@ -5,7 +5,7 @@ import api, { errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
 import {
-  Alert, Button, Card, CardBody, Checkbox, Field, Input, PageHeader, Select, Spinner, Textarea,
+  Alert, Button, Card, CardBody, Checkbox, DraftNotice, Field, Input, PageHeader, Select, Spinner, Textarea,
 } from '../components/ui';
 import ContactPicker from '../components/ContactPicker';
 import {
@@ -14,6 +14,7 @@ import {
 import {
   MOTIVOS_TRASLADO, TAX_TYPES, dateInput, formatDate, money, todayISO,
 } from '../lib/format';
+import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 
 const toLocalDateTime = (value, fallbackTime = '') => {
   if (!value) return fallbackTime;
@@ -80,6 +81,23 @@ const guideItem = (it, idx = 0) => ({
   _key: `guide-item-${idx}-${Math.random().toString(36).slice(2, 6)}`,
 });
 
+const restoreGuideForm = (saved) => {
+  const base = emptyForm();
+  if (!saved || typeof saved !== 'object') return base;
+  return {
+    ...base,
+    ...saved,
+    transportista: { ...base.transportista, ...(saved.transportista || {}) },
+    vehiculo: { ...base.vehiculo, ...(saved.vehiculo || {}) },
+    ruta: {
+      puntoPartida: { ...base.ruta.puntoPartida, ...(saved.ruta?.puntoPartida || {}) },
+      puntoLlegada: { ...base.ruta.puntoLlegada, ...(saved.ruta?.puntoLlegada || {}) },
+    },
+    manualRef: { ...base.manualRef, ...(saved.manualRef || {}) },
+    documentoAduanero: { ...base.documentoAduanero, ...(saved.documentoAduanero || {}) },
+  };
+};
+
 export default function RemissionGuideForm() {
   const navigate = useNavigate();
   const { id } = useParams();
@@ -88,19 +106,35 @@ export default function RemissionGuideForm() {
   const { activeCompany } = useCompany();
   const toast = useToast();
 
-  const [form, setForm] = useState(emptyForm);
-  const [items, setItems] = useState([emptyItem({ weight: 0 })]);
+  const draftStorageKey = draftKey('remission-guide', activeCompany?._id, isEdit ? id : 'new');
+  const savedDraft = !isEdit ? loadDraft(draftStorageKey) : null;
+
+  const [form, setForm] = useState(() => restoreGuideForm(savedDraft?.data?.form));
+  const [items, setItems] = useState(() => {
+    const saved = savedDraft?.data?.items;
+    return Array.isArray(saved) && saved.length > 0
+      ? saved.map((it, idx) => guideItem(it, idx))
+      : [emptyItem({ weight: 0 })];
+  });
   const [original, setOriginal] = useState(null);
   const [products, setProducts] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const draft = useDraft(draftStorageKey, { form, items }, { enabled: !isEdit });
 
   const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
   const setNested = (section, key, value) => setForm((p) => ({ ...p, [section]: { ...p[section], [key]: value } }));
   const setRuta = (point, key, value) =>
     setForm((p) => ({ ...p, ruta: { ...p.ruta, [point]: { ...p.ruta[point], [key]: value } } }));
+
+  const discardDraft = () => {
+    draft.discard();
+    setForm(emptyForm());
+    setItems([emptyItem({ weight: 0 })]);
+    setError('');
+  };
 
   useEffect(() => {
     Promise.all([
@@ -367,6 +401,7 @@ export default function RemissionGuideForm() {
         saved = data;
         toast.success('Guía de remisión creada. Ya puedes emitirla al SRI.');
       }
+      draft.clear();
       navigate(`/guias-remision/${saved?._id || id}`, { replace: true });
     } catch (err) {
       setError(errorMessage(err));
@@ -392,6 +427,10 @@ export default function RemissionGuideForm() {
         onBack={() => navigate('/guias-remision')}
         backLabel="Volver a guías de remisión"
       />
+
+      {!isEdit && (
+        <DraftNotice restored={draft.restored} savedAt={draft.savedAt} onDiscard={discardDraft} />
+      )}
 
       {locked && (
         <Alert tone="warning" title="Esta guía ya no se puede editar" style={{ marginBottom: 14 }}>

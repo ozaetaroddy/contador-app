@@ -18,11 +18,10 @@ const log = (level, msg) => {
   console[level === 'error' ? 'error' : 'log'](`${prefix} [company] ${msg}`);
 };
 
-// IP real detrás de proxy
+// IP real detrás de proxy: Express resuelve req.ip según "trust proxy",
+// evitando confiar en un X-Forwarded-For manipulado por el cliente.
 const getClientIp = (req) => {
-  const xf = req.headers['x-forwarded-for'];
-  if (typeof xf === 'string' && xf.length > 0) return xf.split(',')[0].trim();
-  return req.ip || req.connection?.remoteAddress || 'unknown';
+  return req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
 };
 
 // ─── Extraer companyId de múltiples fuentes ──────────

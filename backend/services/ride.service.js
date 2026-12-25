@@ -1,4 +1,5 @@
 const PDFDocument = require('pdfkit');
+const { CREATOR_FOOTER, getLogoBuffer } = require('../utils/branding');
 
 // ═══════════════════════════════════════════════════
 // Constantes
@@ -216,18 +217,14 @@ function generateRide(invoice, company) {
       const drawPageHeader = (isFirstPage) => {
         let y = doc.y;
 
-        // 🔧 FIX 7: logo opcional
+        // 🔧 FIX 7: logo opcional (encabezado principal de la empresa emisora)
         let logoOffsetX = 0;
         const logoBase64 = companyData.logoBase64 || company.logoBase64;
-        if (logoBase64 && typeof logoBase64 === 'string') {
+        const logoBuffer = getLogoBuffer(logoBase64);
+        if (logoBuffer) {
           try {
-            let base64Data = logoBase64;
-            if (logoBase64.startsWith('data:image')) {
-              base64Data = logoBase64.split(',')[1];
-            }
-            const logoBuffer = Buffer.from(base64Data, 'base64');
-            doc.image(logoBuffer, LEFT, y, { fit: [50, 50], align: 'left', valign: 'top' });
-            logoOffsetX = 60;
+            doc.image(logoBuffer, LEFT, y, { fit: [60, 60], align: 'left', valign: 'top' });
+            logoOffsetX = 70;
           } catch (logoErr) {
             log('warn', `No se pudo cargar logo: ${logoErr.message}`);
           }
@@ -236,20 +233,22 @@ function generateRide(invoice, company) {
         const headerX = LEFT + logoOffsetX;
         const headerWidth = pageWidth - logoOffsetX;
 
-        // Empresa
-        doc.fontSize(13).font('Helvetica-Bold').fillColor(COLORS.header)
+        // Empresa emisora: nombre + RUC como encabezado principal
+        doc.fontSize(15.5).font('Helvetica-Bold').fillColor(COLORS.header)
           .text(companyRazonSocial || '(sin razón social)', headerX, y, { width: headerWidth });
         y = doc.y;
 
         if (companyNombreComercial && companyNombreComercial !== companyRazonSocial) {
-          doc.fontSize(9).font('Helvetica-Oblique').fillColor(COLORS.muted)
+          doc.fontSize(8.5).font('Helvetica-Oblique').fillColor(COLORS.muted)
             .text(`Nombre comercial: ${companyNombreComercial}`, headerX, y, { width: headerWidth });
           y = doc.y;
         }
 
-        doc.fontSize(8.5).font('Helvetica').fillColor(COLORS.muted);
+        doc.fontSize(9.5).font('Helvetica-Bold').fillColor(COLORS.header);
         doc.text(`RUC: ${companyRuc || '—'}`, headerX, y, { width: headerWidth });
         y = doc.y;
+
+        doc.fontSize(8.5).font('Helvetica').fillColor(COLORS.muted);
         doc.text(`Dirección matriz: ${companyDirMatriz || '—'}`, headerX, y, { width: headerWidth });
         y = doc.y;
         doc.text(`Establecimiento: ${companyEstab}-${companyPE}`, headerX, y, { width: headerWidth });
@@ -560,10 +559,10 @@ function generateRide(invoice, company) {
             { width: pageWidth, align: 'right', lineBreak: false }
           );
 
-        // Crédito del desarrollador
+        // Crédito del creador/software al final del RIDE
         doc.fontSize(6.5).font('Helvetica').fillColor(COLORS.subtle)
           .text(
-            "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeno · RUC: 1314899178001 · Ozaeta's Electronics · 2027",
+            CREATOR_FOOTER,
             LEFT, footerY + 22,
             { width: pageWidth, align: 'center', lineBreak: false }
           );

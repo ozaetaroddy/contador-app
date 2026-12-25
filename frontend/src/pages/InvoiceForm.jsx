@@ -5,15 +5,16 @@ import api, { errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
 import {
-  Alert, Button, Card, CardBody, Field, Input, PageHeader, Select, Spinner, Textarea,
+  Alert, Button, Card, CardBody, DraftNotice, Field, Input, PageHeader, Select, Spinner, Textarea,
 } from '../components/ui';
 import ContactPicker from '../components/ContactPicker';
 import {
-  LineItemsEditor, TotalsBox, computeItemTotals, emptyItem, stripLineKeys,
+  LineItemsEditor, TotalsBox, computeItemTotals, emptyItem, newLineKey, stripLineKeys,
 } from '../components/shared';
 import {
   PAYMENT_METHODS, dateInput, todayISO,
 } from '../lib/format';
+import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 
 const SUSTENTO_CODES = [
   { value: '01', label: '01 – Factura' },
@@ -28,6 +29,23 @@ const SUSTENTO_CODES = [
   { value: '13', label: '13 – Comprobante de pago del exterior' },
 ];
 
+const initialForm = () => ({
+  date: todayISO(),
+  dueDate: '',
+  contact: '',
+  paymentMethod: 'cash',
+  paymentTerms: 0,
+  notes: '',
+  internalNotes: '',
+  tags: '',
+  deliveryDate: '',
+  shippingAddress: '',
+  codSustento: '01',
+  tipoComprobante: '01',
+});
+
+const initialItems = () => [emptyItem()];
+
 export default function InvoiceForm({ type = 'sale' }) {
   const isPurchase = type === 'purchase';
   const navigate = useNavigate();
@@ -37,26 +55,26 @@ export default function InvoiceForm({ type = 'sale' }) {
   const { activeCompany } = useCompany();
   const toast = useToast();
 
+  const draftStorageKey = draftKey('invoice', type, activeCompany?._id, isEdit ? id : 'new');
+  const savedDraft = !isEdit ? loadDraft(draftStorageKey) : null;
+
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [products, setProducts] = useState([]);
   const [original, setOriginal] = useState(null);
-  const [form, setForm] = useState({
-    date: todayISO(),
-    dueDate: '',
-    contact: '',
-    paymentMethod: 'cash',
-    paymentTerms: 0,
-    notes: '',
-    internalNotes: '',
-    tags: '',
-    deliveryDate: '',
-    shippingAddress: '',
-    codSustento: '01',
-    tipoComprobante: '01',
+  const [form, setForm] = useState(() => ({
+    ...initialForm(),
+    ...(savedDraft?.data?.form || {}),
+  }));
+  const [items, setItems] = useState(() => {
+    const saved = savedDraft?.data?.items;
+    if (Array.isArray(saved) && saved.length > 0) {
+      return saved.map((it) => ({ ...emptyItem(it), _key: it._key || newLineKey() }));
+    }
+    return initialItems();
   });
-  const [items, setItems] = useState([emptyItem()]);
+  const draft = useDraft(draftStorageKey, { form, items }, { enabled: !isEdit });
 
   useEffect(() => {
     if (isEdit) return;
@@ -65,6 +83,13 @@ export default function InvoiceForm({ type = 'sale' }) {
   }, [isEdit, searchParams]);
 
   const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
+
+  const discardDraft = () => {
+    draft.discard();
+    setForm(initialForm());
+    setItems(initialItems());
+    setError('');
+  };
 
   useEffect(() => {
     api.get('/products', { params: { limit: 500, active: 'true' } })
@@ -224,6 +249,7 @@ export default function InvoiceForm({ type = 'sale' }) {
       if (saved?.accountingWarning) {
         toast.info(`Aviso contable: ${saved.accountingWarning}`);
       }
+      draft.clear();
       navigate(`${isPurchase ? '/compras' : '/facturas'}/${saved._id}`, { replace: true });
     } catch (err) {
       setError(errorMessage(err));
@@ -253,6 +279,10 @@ export default function InvoiceForm({ type = 'sale' }) {
         onBack={() => navigate(isPurchase ? '/compras' : '/facturas')}
         backLabel="Volver a facturas"
       />
+
+      {!isEdit && (
+        <DraftNotice restored={draft.restored} savedAt={draft.savedAt} onDiscard={discardDraft} />
+      )}
 
       {locked && (
         <Alert tone="warning" icon={AlertTriangle} title="Esta factura ya no se puede editar" style={{ marginBottom: 14 }}>

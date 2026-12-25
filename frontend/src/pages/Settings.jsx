@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, ArrowRightLeft, Bell, Building2, CheckCircle2, Clock, Globe,
@@ -12,29 +12,41 @@ import { useCompany } from '../context/CompanyContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import {
-  Alert, Badge, Button, Card, CardBody, Checkbox, ConfirmModal, EmptyState,
+  Alert, Badge, Button, Card, CardBody, Checkbox, ConfirmModal, DraftNotice, EmptyState,
   Field, Input, Loading, Modal, PageHeader, Pagination, SearchInput, Select,
   Spinner, Switch, Tabs, Textarea,
 } from '../components/ui';
 import { CreatorFooter, InfoGrid } from '../components/shared';
 import ImagePicker, { UserAvatar } from '../components/Media';
+import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 import {
   COMPANY_ROLES, GLOBAL_ROLES, REGIMENES, companyRoleLabel, formatDate,
   formatDateTime, globalRoleLabel, initials, isEmail, onlyDigits, regimenLabel,
 } from '../lib/format';
 
 /* ═══════════════════════════ PERFIL ═══════════════════════════ */
+const profileToForm = (user) => ({
+  name: user?.name || '',
+  phone: user?.phone || '',
+  mobile: user?.mobile || '',
+  avatarUrl: user?.avatarUrl || '',
+  avatarBase64: user?.avatarBase64 || '',
+});
+
 function ProfileTab() {
   const { user, updateUserLocal, refreshUser } = useAuth();
   const toast = useToast();
+  const profileDraftKey = draftKey('settings-profile', user?.id || user?._id || 'user');
+  const syncedUserRef = useRef(false);
 
-  const [form, setForm] = useState({
-    name: user?.name || '',
-    phone: user?.phone || '',
-    mobile: user?.mobile || '',
-    avatarUrl: user?.avatarUrl || '',
-    avatarBase64: user?.avatarBase64 || '',
+  const [form, setForm] = useState(() => {
+    const base = profileToForm(user);
+    const saved = loadDraft(profileDraftKey);
+    return saved?.data?.form && typeof saved.data.form === 'object'
+      ? { ...base, ...saved.data.form }
+      : base;
   });
+  const draft = useDraft(profileDraftKey, { form });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -43,16 +55,23 @@ function ProfileTab() {
   const [pwdError, setPwdError] = useState('');
 
   useEffect(() => {
-    setForm({
-      name: user?.name || '',
-      phone: user?.phone || '',
-      mobile: user?.mobile || '',
-      avatarUrl: user?.avatarUrl || '',
-      avatarBase64: user?.avatarBase64 || '',
-    });
+    if (!syncedUserRef.current) {
+      syncedUserRef.current = true;
+      return;
+    }
+    setForm(profileToForm(user));
   }, [user?.id, user?.name, user?.phone, user?.mobile, user?.avatarUrl, user?.avatarBase64]);
 
-  const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
+  const set = (key, value) => {
+    draft.revive();
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const discardProfileDraft = () => {
+    draft.discard();
+    setForm(profileToForm(user));
+    setError('');
+  };
 
   const saveProfile = async (e) => {
     e.preventDefault();
@@ -72,6 +91,7 @@ function ProfileTab() {
       });
       if (data?.user) updateUserLocal(data.user);
       else await refreshUser();
+      draft.clear();
       toast.success('Perfil actualizado correctamente.');
     } catch (err) {
       setError(errorMessage(err));
@@ -127,6 +147,7 @@ function ProfileTab() {
         </div>
         <CardBody>
           {error && <Alert tone="danger" style={{ marginBottom: 14 }}>{error}</Alert>}
+          <DraftNotice restored={draft.restored} savedAt={draft.savedAt} onDiscard={discardProfileDraft} />
           <form onSubmit={saveProfile} noValidate>
             <div className="form-grid">
               <Field
@@ -164,6 +185,7 @@ function ProfileTab() {
                   kind="avatar"
                   value={{ url: form.avatarUrl, base64: form.avatarBase64 }}
                   onChange={({ url, base64 }) => {
+                    draft.revive();
                     setForm((prev) => ({ ...prev, avatarUrl: url, avatarBase64: base64 }));
                   }}
                   fallback={initials(form.name || user?.name || '?')}
@@ -291,8 +313,21 @@ function CompanyTab() {
   const { activeCompany, canManage, isOwner, updateCompanyLocal, removeCompany } = useCompany();
   const toast = useToast();
   const navigate = useNavigate();
+  const companyDraftKey = draftKey('settings-company', activeCompany?._id || 'company');
+  const syncedCompanyRef = useRef(false);
 
-  const [form, setForm] = useState(() => companyToForm(activeCompany));
+  const [form, setForm] = useState(() => {
+    const base = companyToForm(activeCompany);
+    const saved = loadDraft(companyDraftKey);
+    if (!saved?.data?.form || typeof saved.data.form !== 'object') return base;
+    return {
+      ...base,
+      ...saved.data.form,
+      address: { ...base.address, ...(saved.data.form.address || {}) },
+      settings: { ...base.settings, ...(saved.data.form.settings || {}) },
+    };
+  });
+  const draft = useDraft(companyDraftKey, { form }, { enabled: canManage });
   const [rucCheck, setRucCheck] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -300,14 +335,34 @@ function CompanyTab() {
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
+    if (!syncedCompanyRef.current) {
+      syncedCompanyRef.current = true;
+      return;
+    }
     setForm(companyToForm(activeCompany));
     setRucCheck(null);
     setError('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCompany?._id, activeCompany?.updatedAt]);
 
-  const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
-  const setAddress = (key, value) => setForm((prev) => ({ ...prev, address: { ...prev.address, [key]: value } }));
-  const setSetting = (key, value) => setForm((prev) => ({ ...prev, settings: { ...prev.settings, [key]: value } }));
+  const set = (key, value) => {
+    draft.revive();
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
+  const setAddress = (key, value) => {
+    draft.revive();
+    setForm((prev) => ({ ...prev, address: { ...prev.address, [key]: value } }));
+  };
+  const setSetting = (key, value) => {
+    draft.revive();
+    setForm((prev) => ({ ...prev, settings: { ...prev.settings, [key]: value } }));
+  };
+  const discardCompanyDraft = () => {
+    draft.discard();
+    setForm(companyToForm(activeCompany));
+    setError('');
+    setRucCheck(null);
+  };
   const ro = !canManage;
 
   const checkRuc = async () => {
@@ -400,6 +455,7 @@ function CompanyTab() {
     try {
       const { data } = await api.put(`/companies/${activeCompany._id}`, payload);
       updateCompanyLocal(data);
+      draft.clear();
       toast.success('Datos de la empresa actualizados.');
     } catch (err) {
       setError(errorMessage(err));
@@ -434,6 +490,11 @@ function CompanyTab() {
 
       <form onSubmit={save} noValidate>
         {error && <Alert tone="danger" style={{ marginBottom: 14 }}>{error}</Alert>}
+        <DraftNotice
+          restored={draft.restored}
+          savedAt={draft.savedAt}
+          onDiscard={canManage ? discardCompanyDraft : undefined}
+        />
 
         <Card style={{ marginBottom: 16 }}>
           <div className="card-header bordered">
@@ -487,6 +548,7 @@ function CompanyTab() {
                   value={form.regimen}
                   onChange={(e) => {
                     const value = e.target.value;
+                    draft.revive();
                     setForm((prev) => ({
                       ...prev,
                       regimen: value,
@@ -659,6 +721,7 @@ function CompanyTab() {
                   kind="logo"
                   value={{ url: form.logoUrl, base64: form.logoBase64 }}
                   onChange={({ url, base64 }) => {
+                    draft.revive();
                     setForm((prev) => ({ ...prev, logoUrl: url, logoBase64: base64 }));
                   }}
                   disabled={ro}
@@ -743,7 +806,7 @@ function CompanyTab() {
 
             {canManage && (
               <div className="row gap-8" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
-                <Button variant="secondary" type="button" onClick={() => { setForm(companyToForm(activeCompany)); setError(''); setRucCheck(null); }} disabled={saving}>
+                <Button variant="secondary" type="button" onClick={discardCompanyDraft} disabled={saving}>
                   Descartar cambios
                 </Button>
                 <Button variant="primary" type="submit" icon={Save} loading={saving}>

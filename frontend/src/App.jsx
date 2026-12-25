@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
@@ -7,32 +7,34 @@ import { CompanyProvider, useCompany } from './context/CompanyContext';
 import Layout from './components/Layout';
 import { FullScreenLoading } from './components/ui';
 
-import Login from './pages/Login';
-import ForgotPassword from './pages/ForgotPassword';
-import ResetPassword from './pages/ResetPassword';
-import CompanySelect from './pages/CompanySelect';
-import Dashboard from './pages/Dashboard';
-import Invoices from './pages/Invoices';
-import InvoiceForm from './pages/InvoiceForm';
-import InvoiceDetail from './pages/InvoiceDetail';
-import NotesList from './pages/NotesList';
-import NoteForm from './pages/NoteForm';
-import NoteDetail from './pages/NoteDetail';
-import RemissionGuides from './pages/RemissionGuides';
-import RemissionGuideForm from './pages/RemissionGuideForm';
-import RemissionGuideDetail from './pages/RemissionGuideDetail';
-import Retentions from './pages/Retentions';
-import RetentionForm from './pages/RetentionForm';
-import RetentionDetail from './pages/RetentionDetail';
-import Contacts from './pages/Contacts';
-import ContactDetail from './pages/ContactDetail';
-import Products from './pages/Products';
-import ChartOfAccounts from './pages/ChartOfAccounts';
-import Journal from './pages/Journal';
-import Bank from './pages/Bank';
-import Reports from './pages/Reports';
-import Certificate from './pages/Certificate';
-import Settings from './pages/Settings';
+// Carga diferida por ruta: cada pantalla se descarga solo cuando se visita,
+// reduciendo el tiempo de carga inicial y el peso del bundle principal.
+const Login = lazy(() => import('./pages/Login'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const CompanySelect = lazy(() => import('./pages/CompanySelect'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Invoices = lazy(() => import('./pages/Invoices'));
+const InvoiceForm = lazy(() => import('./pages/InvoiceForm'));
+const InvoiceDetail = lazy(() => import('./pages/InvoiceDetail'));
+const NotesList = lazy(() => import('./pages/NotesList'));
+const NoteForm = lazy(() => import('./pages/NoteForm'));
+const NoteDetail = lazy(() => import('./pages/NoteDetail'));
+const RemissionGuides = lazy(() => import('./pages/RemissionGuides'));
+const RemissionGuideForm = lazy(() => import('./pages/RemissionGuideForm'));
+const RemissionGuideDetail = lazy(() => import('./pages/RemissionGuideDetail'));
+const Retentions = lazy(() => import('./pages/Retentions'));
+const RetentionForm = lazy(() => import('./pages/RetentionForm'));
+const RetentionDetail = lazy(() => import('./pages/RetentionDetail'));
+const Contacts = lazy(() => import('./pages/Contacts'));
+const ContactDetail = lazy(() => import('./pages/ContactDetail'));
+const Products = lazy(() => import('./pages/Products'));
+const ChartOfAccounts = lazy(() => import('./pages/ChartOfAccounts'));
+const Journal = lazy(() => import('./pages/Journal'));
+const Bank = lazy(() => import('./pages/Bank'));
+const Reports = lazy(() => import('./pages/Reports'));
+const Certificate = lazy(() => import('./pages/Certificate'));
+const Settings = lazy(() => import('./pages/Settings'));
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -87,7 +89,8 @@ export default function App() {
           <CompanyProvider>
             <BrowserRouter>
               <ScrollToTop />
-              <Routes>
+              <Suspense fallback={<FullScreenLoading label="Cargando aplicación…" />}>
+                <Routes>
                 <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
                 <Route path="/forgot-password" element={<PublicOnly><ForgotPassword /></PublicOnly>} />
                 <Route path="/reset-password/:token" element={<ResetPassword />} />
@@ -138,7 +141,8 @@ export default function App() {
                 </Route>
 
                 <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
+                </Routes>
+              </Suspense>
             </BrowserRouter>
           </CompanyProvider>
         </AuthProvider>
