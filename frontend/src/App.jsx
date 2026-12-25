@@ -40,13 +40,14 @@ function RequireAuth({ children }) {
 
 function RequireCompany() {
   const { user, loading } = useAuth();
-  const { activeCompany, companies, loading: companiesLoading } = useCompany();
+  const { activeCompany, companies, companiesLoaded } = useCompany();
 
   if (loading) return <FullScreenLoading label="Verificando sesión…" />;
   if (!user) return <Navigate to="/login" replace />;
 
+  if (!companiesLoaded) return <FullScreenLoading label="Cargando empresas…" />;
+
   if (!activeCompany) {
-    if (companiesLoading) return <FullScreenLoading label="Cargando empresas…" />;
     if (companies.length === 1) return <CompanyAutoSelect company={companies[0]} />;
     return <Navigate to="/empresas" replace />;
   }

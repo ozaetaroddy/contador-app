@@ -25,6 +25,14 @@ const MONTHS = [
 
 const yearStart = () => `${new Date().getFullYear()}-01-01`;
 
+const normalizeRankingLimit = (value) => {
+  const text = String(value ?? '').trim();
+  if (text === '') return 20;
+  const parsed = Math.trunc(Number(text));
+  if (!Number.isFinite(parsed)) return 20;
+  return Math.min(100, Math.max(1, parsed));
+};
+
 const downloadError = (err) =>
   err?.response?.data?.message || err?.message || 'No se pudo descargar el archivo.';
 
@@ -1269,7 +1277,7 @@ function SalesTab() {
 /* ───────────────────────── Ranking de productos ───────────────────────── */
 function RankingTab() {
   const [type, setType] = useState('sale');
-  const [limit, setLimit] = useState(20);
+  const [limit, setLimit] = useState('20');
   const [from, setFrom] = useState(yearStart());
   const [to, setTo] = useState(dateInput(new Date()));
   const [data, setData] = useState(null);
@@ -1281,11 +1289,13 @@ function RankingTab() {
       setError('La fecha "desde" debe ser anterior o igual a la fecha "hasta".');
       return;
     }
+    const safeLimit = normalizeRankingLimit(l);
+    if (String(safeLimit) !== String(l)) setLimit(String(safeLimit));
     setLoading(true);
     setError('');
     try {
       const { data: res } = await api.get('/reports/product-ranking', {
-        params: cleanParams({ type: t, limit: l, from: f, to: tt }),
+        params: cleanParams({ type: t, limit: safeLimit, from: f, to: tt }),
       });
       setData(res);
     } catch (err) {
@@ -1321,7 +1331,8 @@ function RankingTab() {
                 min="1"
                 max="100"
                 value={limit}
-                onChange={(e) => setLimit(Math.min(100, Math.max(1, Number(e.target.value) || 20)))}
+                onChange={(e) => setLimit(e.target.value)}
+                onBlur={() => setLimit(String(normalizeRankingLimit(limit)))}
                 style={{ width: 100 }}
               />
             </Field>

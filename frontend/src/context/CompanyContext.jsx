@@ -18,11 +18,14 @@ const resolveRole = (company, user) => {
 };
 
 export function CompanyProvider({ children }) {
-  const { user, logout } = useAuth();
+  const { user, logout, loading: authLoading } = useAuth();
   const toast = useToast();
   const [companies, setCompanies] = useState([]);
   const [activeCompany, setActiveCompany] = useState(() => session.getCompany());
   const [loading, setLoading] = useState(false);
+  // Indica si ya se consultaron las empresas del usuario actual. Evita que
+  // RequireCompany redirija a /empresas antes de restaurar la empresa activa.
+  const [companiesLoaded, setCompaniesLoaded] = useState(false);
 
   const refreshCompanies = useCallback(async () => {
     if (!user) {
@@ -53,16 +56,21 @@ export function CompanyProvider({ children }) {
       return [];
     } finally {
       setLoading(false);
+      setCompaniesLoaded(true);
     }
   }, [user]);
 
   useEffect(() => {
-    if (user) refreshCompanies();
-    else {
+    if (authLoading) return;
+    if (user) {
+      setCompaniesLoaded(false);
+      refreshCompanies();
+    } else {
       setCompanies([]);
       setActiveCompany(null);
+      setCompaniesLoaded(false);
     }
-  }, [user, refreshCompanies]);
+  }, [user, authLoading, refreshCompanies]);
 
   useEffect(() => {
     const onCleared = () => {
@@ -131,6 +139,7 @@ export function CompanyProvider({ children }) {
     () => ({
       companies,
       loading,
+      companiesLoaded,
       activeCompany,
       companyRole,
       isOwner: companyRole === 'owner',
@@ -147,6 +156,7 @@ export function CompanyProvider({ children }) {
     [
       companies,
       loading,
+      companiesLoaded,
       activeCompany,
       companyRole,
       refreshCompanies,
