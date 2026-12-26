@@ -264,7 +264,19 @@ router.post(
         createdBy: req.user._id,
       }));
 
-      const created = await Account.insertMany(accounts, { ordered: false });
+      // Validar todos los documentos antes de insertar para evitar que
+      // insertMany (ordered:false) omita cuentas inválidas en silencio.
+      for (const data of accounts) {
+        const doc = new Account(data);
+        await doc.validate();
+      }
+
+      const created = await Account.insertMany(accounts, { ordered: true });
+      if (created.length !== accounts.length) {
+        return res.status(500).json({
+          message: `Solo se crearon ${created.length} de ${accounts.length} cuentas del plan.`,
+        });
+      }
 
       log('info', `Plan NIIF creado para empresa ${shortId(req.company._id)}: ${created.length} cuentas`);
 

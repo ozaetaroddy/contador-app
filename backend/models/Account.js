@@ -66,7 +66,9 @@ const accountSchema = new mongoose.Schema(
     level: { type: Number, min: 1, max: 6 },      // 1=grupo, 2=subgrupo, 3+=cuenta
     parent: { type: mongoose.Schema.Types.ObjectId, ref: 'Account', default: null },
     parentCode: { type: String, trim: true },     // denormalizado para consultas rápidas
-    isPostable: { type: Boolean, default: true }, // si se puede usar en asientos
+    // Se deriva automáticamente del nivel (1 y 2 = grupo → false; 3+ = true).
+    // No debe tener default, o los grupos quedarían como postables y fallarían.
+    isPostable: { type: Boolean }, // si se puede usar en asientos
 
     // ─── Metadatos ────────────────────────────────
     description: { type: String, trim: true, maxlength: 500 },
