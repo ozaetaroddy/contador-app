@@ -250,7 +250,7 @@ export default function RetentionDetail() {
                     <thead>
                       <tr>
                         <th>Tipo</th>
-                        <th className="num">Base imponible</th>
+                        <th className="num">IVA del comprobante</th>
                         <th className="num">% IVA</th>
                         <th className="num">Valor retenido</th>
                       </tr>

@@ -443,7 +443,7 @@ export default function RetentionForm() {
           <CardBody>
             <div className="form-section-title">Retención de IVA</div>
             <div className="form-section-desc">
-              Según el tipo de comprobante y contribuyente, se retiene el 30 %, 70 % o 100 % del IVA. Selecciona el código y la base; el porcentaje y el valor se calculan solos.
+              Según el tipo de comprobante y contribuyente, se retiene el 30 %, 70 % o 100 % del IVA. Ingresa el valor del IVA del comprobante; el porcentaje y el valor retenido se calculan solos.
             </div>
             {ivaRows.length === 0 ? (
               <div className="small muted" style={{ marginBottom: 10 }}>
@@ -455,7 +455,7 @@ export default function RetentionForm() {
                   <thead>
                     <tr>
                       <th style={{ minWidth: 180 }}>Tipo de retención IVA</th>
-                      <th style={{ minWidth: 130 }}>Base imponible $</th>
+                      <th style={{ minWidth: 130 }}>IVA del comprobante $</th>
                       <th style={{ minWidth: 100 }}>% IVA</th>
                       <th className="num" style={{ minWidth: 100 }}>Valor retenido</th>
                       <th style={{ width: 44 }} />
