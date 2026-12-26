@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import api, { errorMessage } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { ShieldCheck } from 'lucide-react';
 import { Alert, Button, Field, Input, Modal, Select } from './ui';
 import { SearchableSelect } from './shared';
 import { CONTACT_TYPES, TAX_TYPES, onlyDigits } from '../lib/format';
@@ -11,6 +12,7 @@ export default function ContactPicker({
   role = 'any',
   error,
   disabled = false,
+  reloadKey = 0,
   placeholder = 'Buscar contacto por nombre o RUC…',
 }) {
   const toast = useToast();
@@ -18,8 +20,15 @@ export default function ContactPicker({
   const [loading, setLoading] = useState(true);
   const [quickOpen, setQuickOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [sriLoading, setSriLoading] = useState(false);
+  const [sriInfo, setSriInfo] = useState(null);
+  const [sriError, setSriError] = useState('');
   const [formError, setFormError] = useState('');
-  const [form, setForm] = useState({ name: '', type: 'client', taxType: '04', taxId: '', email: '', phone: '' });
+  const [form, setForm] = useState({
+    name: '', type: 'client', taxType: '04', taxId: '', tradeName: '', address: '',
+    email: '', phone: '', isRimpe: false, rimpeType: 'ninguno',
+    isSpecialTaxpayer: false, isRetentionAgent: false,
+  });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -38,7 +47,7 @@ export default function ContactPicker({
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, reloadKey]);
 
   const options = useMemo(
     () =>
@@ -57,11 +66,52 @@ export default function ContactPicker({
       type: role === 'supplier' ? 'supplier' : role === 'client' ? 'client' : 'client',
       taxType: '04',
       taxId: '',
+      tradeName: '',
+      address: '',
       email: '',
       phone: '',
+      isRimpe: false,
+      rimpeType: 'ninguno',
+      isSpecialTaxpayer: false,
+      isRetentionAgent: false,
     });
     setFormError('');
+    setSriInfo(null);
+    setSriError('');
     setQuickOpen(true);
+  };
+
+  const lookupRuc = async () => {
+    const ruc = onlyDigits(form.taxId);
+    if (!/^\d{13}$/.test(ruc)) {
+      setSriError('Ingresa un RUC de 13 dígitos para consultar el SRI.');
+      return;
+    }
+    setSriLoading(true);
+    setSriError('');
+    try {
+      const { data } = await api.get(`/sri/ruc/${ruc}`);
+      setSriInfo(data);
+      setForm((p) => ({
+        ...p,
+        taxType: '04',
+        taxId: data.ruc || ruc,
+        name: data.razonSocial || p.name,
+        tradeName: data.nombreComercial || p.tradeName || '',
+        address: p.address?.trim() ? p.address : (data.direccion || ''),
+        isRimpe: Boolean(data.isRimpe),
+        rimpeType: data.rimpeType || 'ninguno',
+        isSpecialTaxpayer: Boolean(data.contribuyenteEspecial),
+        isRetentionAgent: Boolean(data.agenteRetencion),
+      }));
+      toast.success(`Datos de "${data.razonSocial}" cargados desde el SRI.`);
+    } catch (err) {
+      const msg = errorMessage(err);
+      setSriError(msg);
+      toast.error(msg);
+    } finally {
+      setSriLoading(false);
+    }
   };
 
   const submitQuick = async (e) => {
@@ -78,8 +128,15 @@ export default function ContactPicker({
         type: form.type,
         taxType: form.taxType,
         taxId: form.taxType === '07' ? '9999999999999' : onlyDigits(form.taxId),
+        tradeName: (form.tradeName || '').trim(),
+        address: (form.address || '').trim(),
         email: form.email.trim(),
         phone: form.phone.trim(),
+        isRimpe: Boolean(form.isRimpe),
+        rimpeType: form.isRimpe ? form.rimpeType || 'ninguno' : 'ninguno',
+        isSpecialTaxpayer: Boolean(form.isSpecialTaxpayer),
+        isRetentionAgent: Boolean(form.isRetentionAgent),
+        ...(form.isRimpe ? { retentionRate: 0 } : {}),
       };
       const { data } = await api.post('/contacts', payload);
       setContacts((prev) => [...prev, data].sort((a, b) => a.name.localeCompare(b.name)));
@@ -123,6 +180,16 @@ export default function ContactPicker({
       >
         <form id="quick-contact-form" onSubmit={submitQuick} noValidate>
           {formError && <Alert tone="danger" style={{ marginBottom: 12 }}>{formError}</Alert>}
+          {sriError && <Alert tone="danger" style={{ marginBottom: 12 }}>{sriError}</Alert>}
+          {sriInfo && (
+            <Alert tone={sriInfo.estado === 'ACTIVO' ? 'success' : 'warning'} style={{ marginBottom: 12 }}>
+              <strong>{sriInfo.razonSocial}</strong>
+              {sriInfo.nombreComercial ? ` (${sriInfo.nombreComercial})` : ''}
+              {' · '}Estado SRI: {sriInfo.estado || '—'}
+              {sriInfo.agenteRetencion ? ' · Agente de retención' : ''}
+              {sriInfo.contribuyenteEspecial ? ' · Contribuyente especial' : ''}
+            </Alert>
+          )}
           <Field label="Nombre o razón social" required hint="Tal como consta en el RUC o documento de identidad.">
             <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} maxLength={200} />
           </Field>
@@ -137,14 +204,34 @@ export default function ContactPicker({
                 {TAX_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
               </Select>
             </Field>
-            <Field label="Identificación" hint="Número de RUC (13 dígitos) o cédula (10 dígitos) sin guiones.">
-              <Input
-                value={form.taxId}
-                disabled={form.taxType === '07'}
-                onChange={(e) => setForm((p) => ({ ...p, taxId: onlyDigits(e.target.value).slice(0, 13) }))}
-                inputMode="numeric"
-                placeholder={form.taxType === '04' ? '1314899178001' : '1712345678'}
-              />
+            <Field
+              label="Identificación"
+              className="span-2"
+              hint={
+                form.taxType === '04'
+                  ? 'Número de RUC (13 dígitos) sin guiones. Pulsa «Consultar SRI» para autocompletar razón social, nombre comercial y dirección.'
+                  : 'Número de cédula (10 dígitos) sin guiones.'
+              }
+            >
+              <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
+                <Input
+                  value={form.taxId}
+                  disabled={form.taxType === '07'}
+                  onChange={(e) => {
+                    setForm((p) => ({ ...p, taxId: onlyDigits(e.target.value).slice(0, 13) }));
+                    setSriInfo(null);
+                    setSriError('');
+                  }}
+                  inputMode="numeric"
+                  placeholder={form.taxType === '04' ? '1314899178001' : '1712345678'}
+                  style={{ flex: '1 1 160px' }}
+                />
+                {form.taxType === '04' && (
+                  <Button variant="secondary" icon={ShieldCheck} onClick={lookupRuc} loading={sriLoading}>
+                    Consultar SRI
+                  </Button>
+                )}
+              </div>
             </Field>
             <Field label="Correo" hint="Se usa para enviar el RIDE o XML; es opcional.">
               <Input type="email" value={form.email} onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))} />

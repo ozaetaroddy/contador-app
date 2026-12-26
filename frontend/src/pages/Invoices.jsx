@@ -93,6 +93,8 @@ export default function Invoices({ type = 'sale' }) {
         const q = search.trim().toLowerCase();
         return (
           String(inv.number || '').toLowerCase().includes(q) ||
+          String(inv.manualInvoiceNumber || '').toLowerCase().includes(q) ||
+          String(inv.numeroAutorizacion || '').toLowerCase().includes(q) ||
           String(inv.contact?.name || '').toLowerCase().includes(q) ||
           String(inv.contact?.taxId || '').toLowerCase().includes(q)
         );
@@ -253,6 +255,9 @@ export default function Invoices({ type = 'sale' }) {
                       <tr key={inv._id} className="clickable" onClick={() => navigate(`${base}/${inv._id}`)}>
                         <td>
                           <span className="strong mono">{inv.number}</span>
+                          {isPurchase && inv.manualInvoiceNumber && (
+                            <span className="sub mono">{`Factura prov.: ${inv.manualInvoiceNumber}`}</span>
+                          )}
                           <span className="sub">{paymentMethodLabel(inv.paymentMethod)}</span>
                         </td>
                         <td>

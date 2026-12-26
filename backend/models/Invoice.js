@@ -130,6 +130,9 @@ const invoiceSchema = new mongoose.Schema(
       index: true,
     },
     number: { type: String, required: true, trim: true, maxlength: 20 },
+    // Número de factura impreso por el proveedor (compras). La numeración
+    // interna (`number`) se sigue generando automáticamente.
+    manualInvoiceNumber: { type: String, trim: true, maxlength: 50 },
     sequence: { type: Number, min: 1 }, // secuencial numérico (9 dígitos)
     date: {
       type: Date,

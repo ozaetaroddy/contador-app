@@ -280,6 +280,26 @@ export default function InvoiceDetail({ type = 'sale' }) {
               <InfoGrid
                 items={[
                   { label: 'Número', value: <span className="mono">{invoice.number}</span> },
+                  ...(isPurchase
+                    ? [
+                        {
+                          label: 'N° factura manual',
+                          value: invoice.manualInvoiceNumber
+                            ? <span className="mono">{invoice.manualInvoiceNumber}</span>
+                            : '—',
+                        },
+                        {
+                          label: 'N° de autorización',
+                          value: (invoice.numeroAutorizacion || invoice.claveAcceso)
+                            ? (
+                              <span className="mono xsmall" style={{ wordBreak: 'break-all' }}>
+                                {invoice.numeroAutorizacion || invoice.claveAcceso}
+                              </span>
+                            )
+                            : '—',
+                        },
+                      ]
+                    : []),
                   { label: 'Fecha de emisión', value: formatDate(invoice.date) },
                   { label: 'Vencimiento', value: formatDate(invoice.dueDate) },
                   { label: 'Forma de pago', value: paymentMethodLabel(invoice.paymentMethod) },

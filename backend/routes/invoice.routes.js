@@ -88,6 +88,8 @@ const createSchema = Joi.object({
   shippingAddress: Joi.string().allow('').max(500).optional(),
   codSustento: Joi.string().valid('01','02','03','04','05','06','07','08','09','10','11','12','13').optional(),
   tipoComprobante: Joi.string().valid('01','02','03','04','05','06','07','08','09','10','11','12','13').optional(),
+  manualInvoiceNumber: Joi.string().allow('').max(50).optional(),
+  numeroAutorizacion: Joi.string().allow('').max(60).optional(),
 });
 
 const updateSchema = Joi.object({
@@ -103,6 +105,8 @@ const updateSchema = Joi.object({
   shippingAddress: Joi.string().allow('').max(500).optional(),
   codSustento: Joi.string().valid('01','02','03','04','05','06','07','08','09','10','11','12','13').optional(),
   tipoComprobante: Joi.string().valid('01','02','03','04','05','06','07','08','09','10','11','12','13').optional(),
+  manualInvoiceNumber: Joi.string().allow('').max(50).optional(),
+  numeroAutorizacion: Joi.string().allow('').max(60).optional(),
 }).min(1);
 
 const paymentSchema = Joi.object({
@@ -114,6 +118,10 @@ const paymentSchema = Joi.object({
 });
 
 // ─── Helpers ────────────────────────────────────────
+// Normaliza números de autorización/clave de acceso (solo dígitos, máx. 49).
+const cleanDigits = (value, max = 49) =>
+  String(value || '').replace(/\D/g, '').slice(0, max);
+
 // Cálculo de totales (defensa en profundidad; el modelo también recalcula)
 const calculateTotals = (items) => {
   let subtotal = 0, discountTotal = 0, taxTotal = 0;
@@ -497,11 +505,28 @@ router.post(
         regimen: req.company.regimen,
       };
 
+      const isPurchase = value.type === 'purchase';
+      const manualInvoiceNumber = isPurchase
+        ? String(value.manualInvoiceNumber || '').trim().slice(0, 50)
+        : '';
+      const numeroAutorizacion = isPurchase
+        ? cleanDigits(value.numeroAutorizacion)
+        : '';
+
       // 🔧 FIX 3: whitelist explícita (NO spread de req.body)
       const invoice = await Invoice.create({
         company: req.company._id,
         type: value.type,
         number,
+        ...(manualInvoiceNumber ? { manualInvoiceNumber } : {}),
+        ...(numeroAutorizacion
+          ? {
+              numeroAutorizacion,
+              ...(numeroAutorizacion.length === 49
+                ? { claveAcceso: numeroAutorizacion }
+                : {}),
+            }
+          : {}),
         date: value.date,
         dueDate: value.dueDate,
         contact: value.contact,
@@ -726,6 +751,26 @@ router.put(
       allowedFields.forEach((f) => {
         if (value[f] !== undefined) inv[f] = value[f];
       });
+
+      // Campos manuales de compra: número de factura del proveedor y
+      // número de autorización del SRI.
+      if (inv.type === 'purchase') {
+        if (value.manualInvoiceNumber !== undefined) {
+          inv.manualInvoiceNumber = String(value.manualInvoiceNumber || '')
+            .trim()
+            .slice(0, 50);
+        }
+        if (value.numeroAutorizacion !== undefined) {
+          const oldAuth = cleanDigits(inv.numeroAutorizacion);
+          const numero = cleanDigits(value.numeroAutorizacion);
+          inv.numeroAutorizacion = numero;
+          if (numero.length === 49) {
+            inv.claveAcceso = numero;
+          } else if (!numero && inv.claveAcceso && inv.claveAcceso === oldAuth) {
+            inv.claveAcceso = undefined;
+          }
+        }
+      }
 
       if (processedItems) {
         const oldItems = inv.items.map((it) => ({

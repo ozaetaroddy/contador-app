@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
-import { Save, X, AlertTriangle } from 'lucide-react';
+import { Save, X, AlertTriangle, Search } from 'lucide-react';
 import api, { errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
@@ -13,7 +13,7 @@ import {
   LineItemsEditor, TotalsBox, computeItemTotals, emptyItem, newLineKey, stripLineKeys,
 } from '../components/shared';
 import {
-  PAYMENT_METHODS, addDays, dateInput, todayISO,
+  PAYMENT_METHODS, addDays, dateInput, formatDate, money, onlyDigits, todayISO,
 } from '../lib/format';
 import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 
@@ -43,6 +43,8 @@ const initialForm = () => ({
   shippingAddress: '',
   codSustento: '01',
   tipoComprobante: '01',
+  manualInvoiceNumber: '',
+  numeroAutorizacion: '',
 });
 
 const initialItems = () => [emptyItem()];
@@ -64,6 +66,10 @@ export default function InvoiceForm({ type = 'sale' }) {
   const [error, setError] = useState('');
   const [products, setProducts] = useState([]);
   const [original, setOriginal] = useState(null);
+  const [sriLoading, setSriLoading] = useState(false);
+  const [sriError, setSriError] = useState('');
+  const [sriInfo, setSriInfo] = useState(null);
+  const [contactReloadKey, setContactReloadKey] = useState(0);
   const [form, setForm] = useState(() => ({
     ...initialForm(),
     ...(savedDraft?.data?.form || {}),
@@ -113,6 +119,8 @@ export default function InvoiceForm({ type = 'sale' }) {
     setForm(initialForm());
     setItems(initialItems());
     setError('');
+    setSriError('');
+    setSriInfo(null);
   };
 
   useEffect(() => {
@@ -142,6 +150,8 @@ export default function InvoiceForm({ type = 'sale' }) {
           shippingAddress: data.shippingAddress || '',
           codSustento: data.codSustento || '01',
           tipoComprobante: data.tipoComprobante || '01',
+          manualInvoiceNumber: data.manualInvoiceNumber || '',
+          numeroAutorizacion: data.numeroAutorizacion || data.claveAcceso || '',
         });
         setItems(
           (data.items || []).map((it, idx) => ({
@@ -190,6 +200,103 @@ export default function InvoiceForm({ type = 'sale' }) {
     setProducts((prev) =>
       prev.some((p) => String(p._id) === String(product._id)) ? prev : [...prev, product]
     );
+  };
+
+  const lookupSriInvoice = async () => {
+    const clave = onlyDigits(form.numeroAutorizacion);
+    if (!/^\d{49}$/.test(clave)) {
+      setSriError('El número de autorización o clave de acceso debe tener 49 dígitos.');
+      return;
+    }
+    setSriLoading(true);
+    setSriError('');
+    setSriInfo(null);
+    try {
+      const { data } = await api.get(`/sri/comprobante/${clave}`);
+      const comp = data.comprobante || {};
+      const prov = data.proveedor || {};
+      const emisor = comp.emisor || {};
+
+      let contactId = '';
+      let contactNotice = '';
+      const rucProveedor = String(prov.ruc || emisor.ruc || '').trim();
+      if (rucProveedor) {
+        try {
+          const { data: list } = await api.get('/contacts', {
+            params: { search: rucProveedor, limit: 10 },
+          });
+          const found = (list?.data || []).find(
+            (c) => String(c.taxId || '') === rucProveedor
+          );
+          if (found) {
+            contactId = found._id;
+            if (!['supplier', 'both'].includes(found.type)) {
+              await api.put(`/contacts/${found._id}`, { type: 'both' });
+              setContactReloadKey((k) => k + 1);
+              contactNotice = `El contacto "${found.name}" existía como cliente y se habilitó también como proveedor.`;
+            }
+          } else {
+            const structuredAddress = {};
+            if (prov.provincia) structuredAddress.provincia = prov.provincia;
+            if (prov.canton) structuredAddress.canton = String(prov.canton).slice(0, 100);
+            if (prov.parroquia) structuredAddress.parroquia = String(prov.parroquia).slice(0, 100);
+            if (prov.calle) structuredAddress.callePrincipal = String(prov.calle).slice(0, 200);
+            const contactPayload = {
+              name: String(prov.razonSocial || emisor.razonSocial || `Proveedor ${rucProveedor}`).slice(0, 200),
+              type: 'supplier',
+              taxType: '04',
+              taxId: rucProveedor,
+              tradeName: String(prov.nombreComercial || emisor.nombreComercial || '').slice(0, 200),
+              address: String(prov.direccion || emisor.dirMatriz || '').slice(0, 500),
+              ...(Object.keys(structuredAddress).length > 0 ? { structuredAddress } : {}),
+              isRimpe: Boolean(prov.isRimpe),
+              rimpeType: prov.rimpeType || 'ninguno',
+              isSpecialTaxpayer: Boolean(prov.contribuyenteEspecial),
+              isRetentionAgent: Boolean(prov.agenteRetencion),
+              ...(prov.isRimpe ? { retentionRate: 0 } : {}),
+            };
+            const { data: created } = await api.post('/contacts', contactPayload);
+            contactId = created._id;
+            setContactReloadKey((k) => k + 1);
+            contactNotice = `Proveedor "${created.name}" creado automáticamente con los datos del SRI.`;
+          }
+        } catch (contactErr) {
+          contactNotice = `No se pudo registrar automáticamente el proveedor: ${errorMessage(contactErr)}`;
+        }
+      }
+
+      setForm((prev) => ({
+        ...prev,
+        ...(contactId ? { contact: contactId } : {}),
+        manualInvoiceNumber: comp.numero || prev.manualInvoiceNumber,
+        numeroAutorizacion: data.numeroAutorizacion || data.claveAcceso || clave,
+        date: comp.fechaEmision || prev.date,
+        paymentMethod: comp.formaPago || prev.paymentMethod,
+      }));
+
+      const sriItems = (comp.items || [])
+        .filter((it) => String(it.description || '').trim())
+        .map((it) => emptyItem({
+          productCode: it.productCode || '',
+          description: String(it.description || '').trim(),
+          unit: it.unit || 'Unidad',
+          quantity: it.quantity ?? 1,
+          unitPrice: it.unitPrice ?? 0,
+          discount: it.discount ?? 0,
+          taxRate: it.taxRate ?? 0,
+        }));
+      if (sriItems.length > 0) setItems(sriItems);
+
+      setSriInfo({ ...data, contactNotice });
+      toast.success(`Factura ${comp.numero || clave.slice(-9)} cargada desde el SRI.`);
+      if (contactNotice) toast.info(contactNotice);
+    } catch (err) {
+      const msg = errorMessage(err);
+      setSriError(msg);
+      toast.error(msg);
+    } finally {
+      setSriLoading(false);
+    }
   };
 
   const submit = async (e) => {
@@ -244,6 +351,12 @@ export default function InvoiceForm({ type = 'sale' }) {
       shippingAddress: form.shippingAddress.trim(),
       codSustento: form.codSustento,
       tipoComprobante: form.tipoComprobante,
+      ...(isPurchase
+        ? {
+            manualInvoiceNumber: (form.manualInvoiceNumber || '').trim(),
+            numeroAutorizacion: onlyDigits(form.numeroAutorizacion).slice(0, 49),
+          }
+        : {}),
     };
     if (!isEdit) {
       payload.type = type;
@@ -318,6 +431,89 @@ export default function InvoiceForm({ type = 'sale' }) {
       {error && <Alert tone="danger" style={{ marginBottom: 14 }}>{error}</Alert>}
 
       <form onSubmit={submit} noValidate>
+        {isPurchase && (
+          <Card style={{ marginBottom: 16 }}>
+            <CardBody>
+              <div className="form-section-title">Factura recibida / Consulta SRI</div>
+              <div className="form-section-desc">
+                Ingresa el número de autorización o clave de acceso de 49 dígitos que consta en la factura del proveedor y pulsa «Consultar SRI» para precargar el comprobante, los ítems y los datos del proveedor. También puedes completar el número de factura y la autorización manualmente.
+              </div>
+              <div className="form-grid">
+                <Field
+                  label="Número de autorización (SRI)"
+                  optional
+                  hint="Clave de acceso de 49 dígitos impresa en la factura del proveedor. Se guarda como número de autorización del comprobante."
+                  className="span-2"
+                >
+                  <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
+                    <Input
+                      value={form.numeroAutorizacion}
+                      onChange={(e) => {
+                        set('numeroAutorizacion', onlyDigits(e.target.value).slice(0, 49));
+                        setSriError('');
+                        setSriInfo(null);
+                      }}
+                      inputMode="numeric"
+                      maxLength={49}
+                      placeholder="Pega la clave de acceso de 49 dígitos"
+                      disabled={locked}
+                      style={{ flex: '1 1 260px' }}
+                    />
+                    <Button
+                      variant="secondary"
+                      icon={Search}
+                      onClick={lookupSriInvoice}
+                      loading={sriLoading}
+                      disabled={locked || (isEdit && isPurchase)}
+                    >
+                      Consultar SRI
+                    </Button>
+                  </div>
+                </Field>
+                <Field
+                  label="Número de factura manual"
+                  optional
+                  hint="Número impreso por el proveedor (ej. 001-001-000000123). La numeración interna de compras se sigue asignando automáticamente."
+                >
+                  <Input
+                    value={form.manualInvoiceNumber}
+                    onChange={(e) => set('manualInvoiceNumber', e.target.value)}
+                    maxLength={50}
+                    placeholder="001-001-000000123"
+                    disabled={locked}
+                  />
+                </Field>
+              </div>
+              {sriError && (
+                <Alert tone="danger" style={{ marginTop: 12 }}>{sriError}</Alert>
+              )}
+              {sriInfo && (
+                <Alert tone="success" title="Factura cargada desde el SRI" style={{ marginTop: 12 }}>
+                  <div>
+                    <strong>{sriInfo.comprobante?.numero || sriInfo.numeroAutorizacion || 'Comprobante'}</strong>
+                    {sriInfo.proveedor?.razonSocial
+                      ? ` · ${sriInfo.proveedor.razonSocial}`
+                      : ''}
+                    {sriInfo.proveedor?.ruc ? ` (${sriInfo.proveedor.ruc})` : ''}
+                    {sriInfo.proveedor?.estado ? ` · Estado: ${sriInfo.proveedor.estado}` : ''}
+                  </div>
+                  <div className="small" style={{ marginTop: 4 }}>
+                    Fecha: {formatDate(sriInfo.comprobante?.fechaEmision) || '—'}
+                    {' · '}Total SRI: {money(sriInfo.comprobante?.total || 0)}
+                    {' · '}Ítems: {(sriInfo.comprobante?.items || []).length}
+                    {sriInfo.fechaAutorizacion
+                      ? ` · Autorizada: ${formatDate(sriInfo.fechaAutorizacion)}`
+                      : ''}
+                  </div>
+                  {sriInfo.contactNotice && (
+                    <div className="xsmall" style={{ marginTop: 4 }}>{sriInfo.contactNotice}</div>
+                  )}
+                </Alert>
+              )}
+            </CardBody>
+          </Card>
+        )}
+
         <Card style={{ marginBottom: 16 }}>
           <CardBody>
             <div className="form-section-title">Datos generales</div>
@@ -339,6 +535,7 @@ export default function InvoiceForm({ type = 'sale' }) {
                   onChange={(v) => set('contact', v)}
                   role={isPurchase ? 'supplier' : 'client'}
                   disabled={locked || isEdit}
+                  reloadKey={contactReloadKey}
                 />
               </Field>
               <Field

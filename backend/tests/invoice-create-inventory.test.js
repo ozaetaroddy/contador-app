@@ -176,6 +176,107 @@ describe('POST /api/invoices — inventario de compras y ventas', () => {
     assert.strictEqual(movements[1].quantity, 2);
   });
 
+  test('compra guarda número de factura manual y número de autorización (49 dígitos)', async () => {
+    const clave = `${'15012026'}${'01'}${'1791251237001'}${'2'}${'001'}${'002'}${'000000123'}${'12345678'}${'1'}${'5'}`;
+    assert.strictEqual(clave.length, 49);
+    const { status, body } = await apiRequest(server.baseUrl, 'POST', '/api/invoices', {
+      token,
+      companyId: company._id,
+      body: {
+        type: 'purchase',
+        date: new Date().toISOString(),
+        contact: supplier._id,
+        manualInvoiceNumber: '001-002-000000123',
+        numeroAutorizacion: clave,
+        items: [
+          {
+            description: 'Servicio profesional',
+            quantity: 1,
+            unitPrice: 100,
+            discount: 0,
+            taxRate: 15,
+          },
+        ],
+      },
+    });
+
+    assert.strictEqual(status, 201, body?.message);
+    assert.strictEqual(body.manualInvoiceNumber, '001-002-000000123');
+    assert.strictEqual(body.numeroAutorizacion, clave);
+    assert.strictEqual(body.claveAcceso, clave);
+
+    const fresh = await require('../models/Invoice').findById(body._id).lean();
+    assert.strictEqual(fresh.manualInvoiceNumber, '001-002-000000123');
+    assert.strictEqual(fresh.numeroAutorizacion, clave);
+    assert.strictEqual(fresh.claveAcceso, clave);
+  });
+
+  test('compra permite número de autorización corto y editar campos manuales', async () => {
+    const { status, body } = await apiRequest(server.baseUrl, 'POST', '/api/invoices', {
+      token,
+      companyId: company._id,
+      body: {
+        type: 'purchase',
+        date: new Date().toISOString(),
+        contact: supplier._id,
+        manualInvoiceNumber: 'FAC-001',
+        numeroAutorizacion: '1234567890',
+        items: [
+          {
+            description: 'Insumo',
+            quantity: 1,
+            unitPrice: 10,
+            discount: 0,
+            taxRate: 15,
+          },
+        ],
+      },
+    });
+    assert.strictEqual(status, 201, body?.message);
+    assert.strictEqual(body.manualInvoiceNumber, 'FAC-001');
+    assert.strictEqual(body.numeroAutorizacion, '1234567890');
+    assert.ok(!body.claveAcceso, 'una autorización corta no debe llenar claveAcceso');
+
+    const upd = await apiRequest(server.baseUrl, 'PUT', `/api/invoices/${body._id}`, {
+      token,
+      companyId: company._id,
+      body: {
+        manualInvoiceNumber: 'FAC-002',
+        numeroAutorizacion: '999',
+      },
+    });
+    assert.strictEqual(upd.status, 200, upd.body?.message);
+    assert.strictEqual(upd.body.manualInvoiceNumber, 'FAC-002');
+    assert.strictEqual(upd.body.numeroAutorizacion, '999');
+  });
+
+  test('venta ignora los campos manuales exclusivos de compras', async () => {
+    const { status, body } = await apiRequest(server.baseUrl, 'POST', '/api/invoices', {
+      token,
+      companyId: company._id,
+      body: {
+        type: 'sale',
+        date: new Date().toISOString(),
+        contact: client._id,
+        manualInvoiceNumber: 'NO-APLICA',
+        numeroAutorizacion: `${'15012026'}${'01'}${'1791251237001'}${'2'}${'001'}${'002'}${'000000123'}${'12345678'}${'1'}${'5'}`,
+        items: [
+          {
+            description: 'Venta de prueba',
+            quantity: 1,
+            unitPrice: 20,
+            discount: 0,
+            taxRate: 15,
+          },
+        ],
+      },
+    });
+    assert.strictEqual(status, 201, body?.message);
+    assert.ok(!body.manualInvoiceNumber);
+    assert.ok(!body.numeroAutorizacion);
+    assert.ok(!body.claveAcceso);
+  });
+
   test('venta sin stock suficiente responde error de inventario', async () => {
     const product = await Product.create({
       company: company._id,
