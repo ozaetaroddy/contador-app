@@ -368,11 +368,11 @@ export default function RemissionGuideDetail() {
                 </div>
                 <div className="summary-row">
                   <span>Peso total</span>
-                  <strong>{fmtNumber(guide.pesoTotal ?? (guide.items || []).reduce((s, it) => s + (Number(it.weight) || 0), 0), 2)} kg</strong>
+                  <strong>{fmtNumber(guide.totalWeight ?? (guide.items || []).reduce((s, it) => s + (Number(it.weight) || 0) * (Number(it.quantity) || 0), 0), 2)} kg</strong>
                 </div>
                 <div className="summary-row total">
                   <span>Valor transportado</span>
-                  <strong>{money(guide.total)}</strong>
+                  <strong>{money(guide.totalValue ?? (guide.items || []).reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0))}</strong>
                 </div>
               </div>
               {guide.invoiceRef?.invoice && (

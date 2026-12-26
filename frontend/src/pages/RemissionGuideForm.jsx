@@ -13,7 +13,7 @@ import {
   LineItemsEditor, SearchableSelect, TotalsBox, emptyItem, stripLineKeys,
 } from '../components/shared';
 import {
-  MOTIVOS_TRASLADO, TAX_TYPES, dateInput, formatDate, money, todayISO,
+  EC_PROVINCES, MOTIVOS_TRASLADO, TAX_TYPES, dateInput, formatDate, money, todayISO,
 } from '../lib/format';
 import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 
@@ -558,8 +558,11 @@ export default function RemissionGuideForm() {
               <Field label="Establecimiento" optional hint="Nombre o número del establecimiento de origen.">
                 <Input value={form.ruta.puntoPartida.establecimiento} onChange={(e) => setRuta('puntoPartida', 'establecimiento', e.target.value)} maxLength={200} disabled={locked} />
               </Field>
-              <Field label="Provincia" optional hint="Código o nombre de la provincia de origen.">
-                <Input value={form.ruta.puntoPartida.provincia} onChange={(e) => setRuta('puntoPartida', 'provincia', e.target.value)} maxLength={30} disabled={locked} />
+              <Field label="Provincia" optional hint="Provincia de origen según el catálogo del SRI.">
+                <Select value={form.ruta.puntoPartida.provincia} onChange={(e) => setRuta('puntoPartida', 'provincia', e.target.value)} disabled={locked}>
+                  <option value="">Seleccionar provincia…</option>
+                  {EC_PROVINCES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </Select>
               </Field>
               <Field label="Cantón" optional hint="Cantón de origen.">
                 <Input value={form.ruta.puntoPartida.canton} onChange={(e) => setRuta('puntoPartida', 'canton', e.target.value)} maxLength={100} disabled={locked} />
@@ -571,8 +574,11 @@ export default function RemissionGuideForm() {
               <Field label="Establecimiento" optional hint="Nombre o número del establecimiento de destino.">
                 <Input value={form.ruta.puntoLlegada.establecimiento} onChange={(e) => setRuta('puntoLlegada', 'establecimiento', e.target.value)} maxLength={200} disabled={locked} />
               </Field>
-              <Field label="Provincia" optional hint="Provincia de destino.">
-                <Input value={form.ruta.puntoLlegada.provincia} onChange={(e) => setRuta('puntoLlegada', 'provincia', e.target.value)} maxLength={30} disabled={locked} />
+              <Field label="Provincia" optional hint="Provincia de destino según el catálogo del SRI.">
+                <Select value={form.ruta.puntoLlegada.provincia} onChange={(e) => setRuta('puntoLlegada', 'provincia', e.target.value)} disabled={locked}>
+                  <option value="">Seleccionar provincia…</option>
+                  {EC_PROVINCES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </Select>
               </Field>
               <Field label="Cantón" optional hint="Cantón de destino.">
                 <Input value={form.ruta.puntoLlegada.canton} onChange={(e) => setRuta('puntoLlegada', 'canton', e.target.value)} maxLength={100} disabled={locked} />

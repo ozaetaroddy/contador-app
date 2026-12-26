@@ -16,10 +16,13 @@ import {
 } from '../lib/format';
 
 const MOVEMENT_LABELS = {
+  in: 'Entrada',
+  out: 'Salida',
   initial: 'Inicial',
   purchase: 'Compra',
   sale: 'Venta',
   adjustment: 'Ajuste',
+  transfer: 'Transferencia',
   transfer_in: 'Transferencia entrada',
   transfer_out: 'Transferencia salida',
   return_sale: 'Devolución venta',
@@ -183,8 +186,8 @@ function StockModal({ open, onClose, product, canWrite, onChanged }) {
                 placeholder="Ej. 5 o -3"
               />
             </Field>
-            <Field label="Bodega" optional hint="Bodega donde se aplica el ajuste. Si se deja vacío se usa la bodega principal.">
-              <Input value={adjust.warehouse} onChange={(e) => setAdjust((p) => ({ ...p, warehouse: e.target.value }))} maxLength={50} placeholder="principal" />
+            <Field label="Bodega" optional hint="Bodega donde se aplica el ajuste. Si se deja vacío se usa la bodega principal (MATRIZ).">
+              <Input value={adjust.warehouse} onChange={(e) => setAdjust((p) => ({ ...p, warehouse: e.target.value }))} maxLength={50} placeholder="MATRIZ" />
             </Field>
             <Field label="Motivo" optional hint="Explicación del ajuste para auditoría (ej. conteo físico, producto dañado)." className="span-2">
               <Input value={adjust.reason} onChange={(e) => setAdjust((p) => ({ ...p, reason: e.target.value }))} maxLength={300} />
@@ -206,7 +209,7 @@ function StockModal({ open, onClose, product, canWrite, onChanged }) {
         <form onSubmit={submitTransfer} style={{ marginTop: 14 }}>
           <div className="form-grid">
             <Field label="Bodega de origen" required hint="Bodega desde la cual sale la mercadería. Debe tener stock suficiente.">
-              <Input value={transfer.fromWarehouse} onChange={(e) => setTransfer((p) => ({ ...p, fromWarehouse: e.target.value }))} maxLength={50} placeholder="principal" />
+              <Input value={transfer.fromWarehouse} onChange={(e) => setTransfer((p) => ({ ...p, fromWarehouse: e.target.value }))} maxLength={50} placeholder="MATRIZ" />
             </Field>
             <Field label="Bodega de destino" required hint="Bodega que recibe la mercadería. Debe ser distinta a la de origen.">
               <Input value={transfer.toWarehouse} onChange={(e) => setTransfer((p) => ({ ...p, toWarehouse: e.target.value }))} maxLength={50} placeholder="sucursal-norte" />
@@ -250,18 +253,29 @@ function StockModal({ open, onClose, product, canWrite, onChanged }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {movements.map((m) => (
-                    <tr key={m._id}>
-                      <td>{formatDateTime(m.createdAt || m.date)}</td>
-                      <td>{MOVEMENT_LABELS[m.type] || m.type}</td>
-                      <td className="num strong" style={{ color: (m.delta ?? m.quantity) < 0 ? 'var(--danger)' : 'var(--success)' }}>
-                        {(m.delta ?? m.quantity) > 0 ? '+' : ''}{fmtNumber(m.delta ?? m.quantity, 4)}
-                      </td>
-                      <td className="num">{fmtNumber(m.before ?? 0, 4)}</td>
-                      <td className="num">{fmtNumber(m.after ?? 0, 4)}</td>
-                      <td className="small">{m.reason || '—'}</td>
-                    </tr>
-                  ))}
+                  {movements.map((m) => {
+                    const isTransfer = m.type === 'transfer';
+                    const qty = Number(isTransfer ? m.quantity : (m.delta ?? m.quantity)) || 0;
+                    const route = isTransfer
+                      ? `${m.warehouse || '—'} → ${m.transferTo?.warehouse || '—'}`
+                      : '';
+                    const reason = [route, m.reason].filter(Boolean).join(' · ') || '—';
+                    return (
+                      <tr key={m._id}>
+                        <td>{formatDateTime(m.createdAt || m.date)}</td>
+                        <td>{MOVEMENT_LABELS[m.type] || m.type}</td>
+                        <td
+                          className="num strong"
+                          style={{ color: isTransfer ? 'var(--text-secondary)' : qty < 0 ? 'var(--danger)' : 'var(--success)' }}
+                        >
+                          {!isTransfer && qty > 0 ? '+' : ''}{fmtNumber(qty, 4)}
+                        </td>
+                        <td className="num">{fmtNumber(m.before ?? 0, 4)}</td>
+                        <td className="num">{fmtNumber(m.after ?? 0, 4)}</td>
+                        <td className="small">{reason}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

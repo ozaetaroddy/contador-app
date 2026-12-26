@@ -301,6 +301,13 @@ invoiceSchema.pre('validate', function (next) {
     this.periodoFiscal = `${mm}/${d.getFullYear()}`;
   }
 
+  // 1.b Calcular vencimiento desde los días de crédito si no se indicó uno
+  if (!this.dueDate && Number(this.paymentTerms) > 0 && this.date) {
+    const due = new Date(this.date);
+    due.setUTCDate(due.getUTCDate() + Number(this.paymentTerms));
+    this.dueDate = due;
+  }
+
   // 2. Validar descuentos por ítem
   if (Array.isArray(this.items)) {
     for (const item of this.items) {

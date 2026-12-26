@@ -24,9 +24,10 @@ export const formatDate = (value, fallback = '—') => {
   if (!value) return fallback;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return fallback;
-  // Date-only strings are parsed as UTC; display the calendar date without shifting.
-  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const [y, m, day] = value.split('-');
+  // Calendar dates (date-only strings or ISO midnight UTC from the API) must not
+  // shift to the previous day in negative timezones such as America/Guayaquil.
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(T00:00:00(?:\.000)?Z)?$/.test(value)) {
+    const [y, m, day] = value.slice(0, 10).split('-');
     return `${day}/${m}/${y}`;
   }
   return new Intl.DateTimeFormat('es-EC', {
@@ -34,6 +35,14 @@ export const formatDate = (value, fallback = '—') => {
     month: '2-digit',
     year: 'numeric',
   }).format(d);
+};
+
+export const addDays = (dateStr, days = 0) => {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}/.test(String(dateStr))) return '';
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + (Number(days) || 0));
+  return dt.toISOString().slice(0, 10);
 };
 
 export const formatDateTime = (value, fallback = '—') => {
@@ -123,6 +132,33 @@ export const invoiceStatus = (status) =>
 
 export const sriStatus = (status) =>
   SRI_STATUS[status] || { label: status || 'Pendiente', tone: 'neutral' };
+
+export const EC_PROVINCES = [
+  { value: '01', label: '01 · Azuay' },
+  { value: '02', label: '02 · Bolívar' },
+  { value: '03', label: '03 · Cañar' },
+  { value: '04', label: '04 · Carchi' },
+  { value: '05', label: '05 · Cotopaxi' },
+  { value: '06', label: '06 · Chimborazo' },
+  { value: '07', label: '07 · El Oro' },
+  { value: '08', label: '08 · Esmeraldas' },
+  { value: '09', label: '09 · Guayas' },
+  { value: '10', label: '10 · Imbabura' },
+  { value: '11', label: '11 · Loja' },
+  { value: '12', label: '12 · Los Ríos' },
+  { value: '13', label: '13 · Manabí' },
+  { value: '14', label: '14 · Morona Santiago' },
+  { value: '15', label: '15 · Napo' },
+  { value: '16', label: '16 · Pastaza' },
+  { value: '17', label: '17 · Pichincha' },
+  { value: '18', label: '18 · Tungurahua' },
+  { value: '19', label: '19 · Zamora Chinchipe' },
+  { value: '20', label: '20 · Galápagos' },
+  { value: '21', label: '21 · Sucumbíos' },
+  { value: '22', label: '22 · Orellana' },
+  { value: '23', label: '23 · Santo Domingo de los Tsáchilas' },
+  { value: '24', label: '24 · Santa Elena' },
+];
 
 export const TAX_TYPES = [
   { value: '04', label: 'RUC (04)' },

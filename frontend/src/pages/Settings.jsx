@@ -670,7 +670,7 @@ function CompanyTab() {
             <div className="form-section-title">Dirección detallada (opcional)</div>
             <div className="form-section-desc">Datos geográficos y de ubicación que pueden usarse para reportes internos o documentos impresos.</div>
             <div className="form-grid-3">
-              <Field label="Provincia" optional hint="Código o nombre de la provincia (ej. Pichincha o 17). Máx. 2 caracteres si usas código.">
+              <Field label="Provincia" optional hint="Código de 2 dígitos de la provincia (ej. 17 = Pichincha, 09 = Guayas).">
                 <Input value={form.address.provincia} onChange={(e) => setAddress('provincia', e.target.value)} maxLength={2} disabled={ro} />
               </Field>
               <Field label="Cantón" optional hint="Nombre del cantón (ej. Quito).">
@@ -986,7 +986,7 @@ function MembersTab() {
                 <Field
                   label="Rol en la empresa"
                   required
-                  hint="Administrador: gestiona la empresa, configuración y miembros (no puede transferir propiedad). Contador: emite comprobantes, contabiliza, concilia y genera reportes. Asistente: apoyo operativo y consulta, sin emitir comprobantes ni asientos."
+                  hint="Administrador: gestiona la empresa, configuración y datos operativos; no administra miembros ni transfiere la propiedad. Contador: emite comprobantes, contabiliza, concilia y genera reportes. Asistente: apoyo operativo y consulta, sin emitir comprobantes ni asientos."
                 >
                   <Select value={form.role} onChange={(e) => setForm((p) => ({ ...p, role: e.target.value }))}>
                     {COMPANY_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}

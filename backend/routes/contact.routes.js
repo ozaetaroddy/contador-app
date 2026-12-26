@@ -204,6 +204,57 @@ router.get('/', async (req, res, next) => {
       Contact.countDocuments(filter),
     ]);
 
+    // Estadísticas en vivo para la página actual: las facturas pueden cambiar
+    // sin que se haya recalculado el caché `stats` del contacto.
+    if (contacts.length > 0) {
+      const ids = contacts.map((c) => c._id);
+      const statsRows = await Invoice.aggregate([
+        {
+          $match: {
+            company: new mongoose.Types.ObjectId(req.company._id),
+            contact: { $in: ids },
+            deletedAt: null,
+          },
+        },
+        {
+          $group: {
+            _id: { contact: '$contact', type: '$type' },
+            total: { $sum: '$total' },
+            count: { $sum: 1 },
+            lastDate: { $max: '$date' },
+          },
+        },
+      ]);
+      const statsByContact = new Map();
+      for (const row of statsRows) {
+        const key = String(row._id.contact);
+        const entry = statsByContact.get(key) || {
+          totalSales: 0,
+          totalPurchases: 0,
+          invoiceCount: 0,
+          lastInvoiceDate: null,
+        };
+        if (row._id.type === 'sale') {
+          entry.totalSales = Number((row.total || 0).toFixed(2));
+        } else if (row._id.type === 'purchase') {
+          entry.totalPurchases = Number((row.total || 0).toFixed(2));
+        }
+        entry.invoiceCount += row.count || 0;
+        if (row.lastDate && (!entry.lastInvoiceDate || new Date(row.lastDate) > new Date(entry.lastInvoiceDate))) {
+          entry.lastInvoiceDate = row.lastDate;
+        }
+        statsByContact.set(key, entry);
+      }
+      for (const contact of contacts) {
+        contact.stats = statsByContact.get(String(contact._id)) || {
+          totalSales: 0,
+          totalPurchases: 0,
+          invoiceCount: 0,
+          lastInvoiceDate: null,
+        };
+      }
+    }
+
     res.json({
       data: contacts,
       total,

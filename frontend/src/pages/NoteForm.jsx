@@ -13,7 +13,7 @@ import {
   LineItemsEditor, TotalsBox, emptyItem, newLineKey, stripLineKeys, InfoGrid,
 } from '../components/shared';
 import {
-  CREDIT_NOTE_REASONS, DEBIT_NOTE_REASONS, dateInput, formatDate, money, todayISO,
+  CREDIT_NOTE_REASONS, DEBIT_NOTE_REASONS, dateInput, formatDate, money, sriStatus, todayISO,
 } from '../lib/format';
 import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 
@@ -189,7 +189,7 @@ export default function NoteForm({ kind = 'credit' }) {
       invoices.map((inv) => ({
         value: inv._id,
         label: `${inv.number} · ${inv.contact?.name || inv.buyerSnapshot?.name || 'Sin contacto'}`,
-        sublabel: `${formatDate(inv.date)} · Total ${money(inv.total)} · ${inv.sriStatus === 'authorized' ? 'Autorizada' : inv.sriStatus}`,
+        sublabel: `${formatDate(inv.date)} · Total ${money(inv.total)} · ${sriStatus(inv.sriStatus).label}`,
         search: `${inv.number} ${inv.contact?.name || ''} ${inv.contact?.taxId || ''}`,
       })),
     [invoices]
@@ -399,7 +399,7 @@ export default function NoteForm({ kind = 'credit' }) {
                     { label: 'Fecha factura', value: formatDate(selectedInvoice.date) },
                     { label: 'Contacto', value: selectedInvoice.contact?.name || selectedInvoice.buyerSnapshot?.name || '—' },
                     { label: 'Total factura', value: money(selectedInvoice.total) },
-                    { label: 'Estado SRI', value: selectedInvoice.sriStatus || '—' },
+                    { label: 'Estado SRI', value: selectedInvoice.sriStatus ? sriStatus(selectedInvoice.sriStatus).label : '—' },
                     { label: 'Autorización', value: selectedInvoice.numeroAutorizacion || '—' },
                   ]}
                 />

@@ -13,7 +13,7 @@ import {
   LineItemsEditor, TotalsBox, computeItemTotals, emptyItem, newLineKey, stripLineKeys,
 } from '../components/shared';
 import {
-  PAYMENT_METHODS, dateInput, todayISO,
+  PAYMENT_METHODS, addDays, dateInput, todayISO,
 } from '../lib/format';
 import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 
@@ -84,6 +84,29 @@ export default function InvoiceForm({ type = 'sale' }) {
   }, [isEdit, searchParams]);
 
   const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
+
+  const handleDateChange = (value) => setForm((p) => {
+    const prevAuto = Number(p.paymentTerms) > 0 && p.date ? addDays(p.date, p.paymentTerms) : '';
+    const shouldAuto = !p.dueDate || p.dueDate === prevAuto;
+    return {
+      ...p,
+      date: value,
+      ...(shouldAuto && Number(p.paymentTerms) > 0 && value
+        ? { dueDate: addDays(value, p.paymentTerms) }
+        : {}),
+    };
+  });
+
+  const handlePaymentTermsChange = (value) => setForm((p) => {
+    const prevAuto = Number(p.paymentTerms) > 0 && p.date ? addDays(p.date, p.paymentTerms) : '';
+    const shouldAuto = !p.dueDate || p.dueDate === prevAuto;
+    const days = Number(value) || 0;
+    return {
+      ...p,
+      paymentTerms: value,
+      ...(shouldAuto && days > 0 && p.date ? { dueDate: addDays(p.date, days) } : {}),
+    };
+  });
 
   const discardDraft = () => {
     draft.discard();
@@ -323,7 +346,7 @@ export default function InvoiceForm({ type = 'sale' }) {
                 required
                 hint="Fecha en que se emite el comprobante. El SRI admite fechas desde 10 años atrás hasta un mes adelante."
               >
-                <Input type="date" value={form.date} onChange={(e) => set('date', e.target.value)} max={todayISO()} disabled={locked} />
+                <Input type="date" value={form.date} onChange={(e) => handleDateChange(e.target.value)} max={todayISO()} disabled={locked} />
               </Field>
               <Field
                 label="Fecha de vencimiento"
@@ -349,7 +372,7 @@ export default function InvoiceForm({ type = 'sale' }) {
                   min="0"
                   max="365"
                   value={form.paymentTerms}
-                  onChange={(e) => set('paymentTerms', e.target.value)}
+                  onChange={(e) => handlePaymentTermsChange(e.target.value)}
                   disabled={locked}
                 />
               </Field>

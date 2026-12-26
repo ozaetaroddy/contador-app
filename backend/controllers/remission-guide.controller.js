@@ -75,17 +75,21 @@ const vehiculoSchema = Joi.object({
   numeroContenedor: Joi.string().allow('').max(30).optional(),
 });
 
+const provinciaSchema = Joi.string().allow('').max(2).optional().messages({
+  'string.max': 'La provincia debe ser un código de 2 dígitos (ej. 17 para Pichincha).',
+});
+
 const puntoPartidaSchema = Joi.object({
   direccion: Joi.string().min(1).max(500).required(),
   establecimiento: Joi.string().allow('').max(200).optional(),
-  provincia: Joi.string().allow('').max(2).optional(),
+  provincia: provinciaSchema,
   canton: Joi.string().allow('').max(100).optional(),
 });
 
 const puntoLlegadaSchema = Joi.object({
   direccion: Joi.string().min(1).max(500).required(),
   establecimiento: Joi.string().allow('').max(200).optional(),
-  provincia: Joi.string().allow('').max(2).optional(),
+  provincia: provinciaSchema,
   canton: Joi.string().allow('').max(100).optional(),
   contacto: Joi.string().allow('').max(200).optional(),
   telefono: Joi.string().allow('').max(30).optional(),

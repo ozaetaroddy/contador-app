@@ -17,7 +17,7 @@ export const CREATOR = {
 };
 
 export const CREATOR_FOOTER =
-  "Generado por ContadorApp · Creado por Roddy Ismael Ozaeta Cedeño · RUC: 1314899178001 · Ozaeta's Electronics · 2027";
+  "ContadorApp · Desarrollado por Roddy Ismael Ozaeta Cedeño · Ozaeta's Electronics · RUC del desarrollador: 1314899178001 · 2027";
 
 export function CreatorFooter({ compact = false }) {
   return (
