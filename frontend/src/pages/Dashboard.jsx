@@ -16,7 +16,7 @@ import {
   Spinner, StatCard,
 } from '../components/ui';
 import {
-  money, formatDate, dateInput, invoiceStatus, sriStatus, initials, number as fmtNumber,
+  money, formatDate, dateInput, invoiceStatus, sriStatus, initials, number as fmtNumber, plural,
 } from '../lib/format';
 
 const PERIODS = [
@@ -169,7 +169,7 @@ export default function Dashboard() {
               value={money(sales.total)}
               icon={TrendingUp}
               tone="green"
-              meta={<><FileText size={12} /> {sales.count || 0} facturas · ticket promedio {money(sales.avgTicket)}</>}
+              meta={<><FileText size={12} /> {plural(sales.count, 'factura', 'facturas')} · ticket promedio {money(sales.avgTicket)}</>}
               onClick={() => navigate('/facturas')}
             />
             <StatCard
@@ -177,7 +177,7 @@ export default function Dashboard() {
               value={money(purchases.total)}
               icon={TrendingDown}
               tone="orange"
-              meta={<><Receipt size={12} /> {purchases.count || 0} facturas de compra</>}
+              meta={<><Receipt size={12} /> {plural(purchases.count, 'factura de compra', 'facturas de compra')}</>}
               onClick={() => navigate('/compras')}
             />
             <StatCard
@@ -202,7 +202,7 @@ export default function Dashboard() {
               value={money(kpis.overdue?.total)}
               icon={Clock}
               tone="red"
-              meta={<><AlertTriangle size={12} /> {kpis.overdue?.count || 0} factura(s) vencida(s)</>}
+              meta={<><AlertTriangle size={12} /> {plural(kpis.overdue?.count, 'factura vencida', 'facturas vencidas')}</>}
               onClick={() => navigate('/reportes')}
             />
             <StatCard
@@ -226,7 +226,7 @@ export default function Dashboard() {
               value={money(totalUpcoming)}
               icon={CalendarDays}
               tone="orange"
-              meta={`${data.upcoming?.totals?.count || 0} factura(s) por pagar o cobrar`}
+              meta={plural(data.upcoming?.totals?.count, 'factura por pagar o cobrar', 'facturas por pagar o cobrar')}
             />
           </div>
 
@@ -264,7 +264,7 @@ export default function Dashboard() {
                 subtitle="Lo que requiere tu atención"
                 action={
                   alertCount > 0
-                    ? <Badge tone="danger">{alertCount} alerta(s)</Badge>
+                    ? <Badge tone="danger">{plural(alertCount, 'alerta', 'alertas')}</Badge>
                     : <Badge tone="success">Todo al día</Badge>
                 }
               />
@@ -294,7 +294,7 @@ export default function Dashboard() {
                   <>
                     <div className="row between mb-8">
                       <span className="small strong">Próximos vencimientos</span>
-                      <span className="xsmall muted">{data.upcoming.totals?.count || 0} factura(s)</span>
+                      <span className="xsmall muted">{plural(data.upcoming.totals?.count, 'factura', 'facturas')}</span>
                     </div>
                     <div className="kv-list">
                       {data.upcoming.invoices.map((inv) => (
@@ -325,7 +325,7 @@ export default function Dashboard() {
                 )}
 
                 {data.alerts?.counts?.overdueInvoices > 0 && (
-                  <Alert tone="danger" title={`${data.alerts.counts.overdueInvoices} factura(s) vencida(s)`} style={{ marginTop: 14 }}>
+                  <Alert tone="danger" title={plural(data.alerts.counts.overdueInvoices, 'factura vencida', 'facturas vencidas')} style={{ marginTop: 14 }}>
                     <div className="row between">
                       <span>Revisa la cartera vencida y registra los cobros.</span>
                       <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('/reportes')}>
@@ -335,7 +335,7 @@ export default function Dashboard() {
                   </Alert>
                 )}
                 {data.alerts?.counts?.lowStock > 0 && (
-                  <Alert tone="warning" title={`${data.alerts.counts.lowStock} producto(s) con stock bajo`} style={{ marginTop: 10 }}>
+                  <Alert tone="warning" title={plural(data.alerts.counts.lowStock, 'producto con stock bajo', 'productos con stock bajo')} style={{ marginTop: 10 }}>
                     <div className="row between">
                       <span>Hay existencias por debajo del mínimo configurado.</span>
                       <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('/productos')}>

@@ -15,7 +15,7 @@ import {
   PageHeader, SearchInput, Select, Spinner, StatCard, Tabs,
 } from '../components/ui';
 import {
-  currentMonth, currentYear, dateInput, formatDate, money, number as fmtNumber,
+  currentMonth, currentYear, dateInput, formatDate, money, number as fmtNumber, plural,
 } from '../lib/format';
 
 const MONTHS = [
@@ -199,21 +199,21 @@ function AtsTab() {
               value={money(data.ventas?.total || 0)}
               icon={TrendingUp}
               tone="green"
-              meta={`${data.ventas?.count || 0} comprobante(s) · Base ${money(data.ventas?.baseImponible || 0)} · IVA ${money(data.ventas?.iva || 0)}`}
+              meta={`${plural(data.ventas?.count, 'comprobante', 'comprobantes')} · Base ${money(data.ventas?.baseImponible || 0)} · IVA ${money(data.ventas?.iva || 0)}`}
             />
             <StatCard
               label="Compras del período"
               value={money(data.compras?.total || 0)}
               icon={TrendingDown}
               tone="orange"
-              meta={`${data.compras?.count || 0} comprobante(s) · Base ${money(data.compras?.baseImponible || 0)} · IVA ${money(data.compras?.iva || 0)}`}
+              meta={`${plural(data.compras?.count, 'comprobante', 'comprobantes')} · Base ${money(data.compras?.baseImponible || 0)} · IVA ${money(data.compras?.iva || 0)}`}
             />
             <StatCard
               label="Retenciones emitidas"
               value={money(data.retenciones?.totalRetenido || 0)}
               icon={Receipt}
               tone="purple"
-              meta={`${data.retenciones?.count || 0} comprobante(s) · Renta ${money(data.retenciones?.totalRenta || 0)} · IVA ${money(data.retenciones?.totalIva || 0)}`}
+              meta={`${plural(data.retenciones?.count, 'comprobante', 'comprobantes')} · Renta ${money(data.retenciones?.totalRenta || 0)} · IVA ${money(data.retenciones?.totalIva || 0)}`}
             />
             <StatCard
               label="Período"
@@ -230,7 +230,7 @@ function AtsTab() {
                 <h2 className="card-title">Detalle de ventas</h2>
                 <p className="card-subtitle">Facturas de venta no anuladas ni eliminadas del período. Se excluyen canceladas.</p>
               </div>
-              <Badge tone="success">{ventas.length} registro(s)</Badge>
+              <Badge tone="success">{plural(ventas.length, 'registro', 'registros')}</Badge>
             </div>
             {ventas.length === 0 ? (
               <EmptyState icon={FileText} title="Sin ventas en el período" description="No se encontraron facturas de venta para el mes seleccionado." />
@@ -283,7 +283,7 @@ function AtsTab() {
                 <h2 className="card-title">Detalle de compras</h2>
                 <p className="card-subtitle">Facturas de compra registradas en el período, con su sustento tributario.</p>
               </div>
-              <Badge tone="warning">{compras.length} registro(s)</Badge>
+              <Badge tone="warning">{plural(compras.length, 'registro', 'registros')}</Badge>
             </div>
             {compras.length === 0 ? (
               <EmptyState icon={FileText} title="Sin compras en el período" description="No se encontraron facturas de compra para el mes seleccionado." />
@@ -336,7 +336,7 @@ function AtsTab() {
                 <h2 className="card-title">Detalle de retenciones emitidas</h2>
                 <p className="card-subtitle">Comprobantes de retención emitidos en el período (no anulados).</p>
               </div>
-              <Badge tone="purple">{retenciones.length} registro(s)</Badge>
+              <Badge tone="purple">{plural(retenciones.length, 'registro', 'registros')}</Badge>
             </div>
             {retenciones.length === 0 ? (
               <EmptyState icon={Receipt} title="Sin retenciones en el período" description="No se encontraron comprobantes de retención para el mes seleccionado." />
@@ -459,7 +459,7 @@ function Form104Tab() {
               value={money(data.ventas?.base ?? data.ventasBase ?? 0)}
               icon={TrendingUp}
               tone="green"
-              meta={`${data.ventas?.count || 0} factura(s) de venta · Total ${money(data.ventas?.total || 0)}`}
+              meta={`${plural(data.ventas?.count, 'factura de venta', 'facturas de venta')} · Total ${money(data.ventas?.total || 0)}`}
             />
             <StatCard
               label="IVA generado"
@@ -682,7 +682,7 @@ function Form103Tab() {
                   if (!detalle.length) toast.info('No hay retenciones en el período.');
                 }}
               >
-                {detalle.length} registro(s)
+                {plural(detalle.length, 'registro', 'registros')}
               </Button>
             </div>
             {detalle.length === 0 ? (
@@ -1024,7 +1024,7 @@ function InventoryTab() {
             <StatCard label="Productos en inventario" value={fmtNumber(summary?.totalProducts || 0, 0)} icon={Package} tone="blue" meta="Productos físicos activos con stock" />
             <StatCard label="Unidades totales" value={fmtNumber(summary?.totalUnits || 0, 2)} icon={Layers} tone="teal" meta="Suma de existencias" />
             <StatCard label="Valor al costo" value={money(summary?.totalValue || 0)} icon={Wallet} tone="green" meta="Inversión en inventario (costo promedio)" />
-            <StatCard label="Valor de venta" value={money(summary?.totalRetailValue || 0)} icon={TrendingUp} tone="purple" meta={`${summary?.lowStockCount || 0} producto(s) en stock bajo`} />
+            <StatCard label="Valor de venta" value={money(summary?.totalRetailValue || 0)} icon={TrendingUp} tone="purple" meta={plural(summary?.lowStockCount, 'producto en stock bajo', 'productos en stock bajo')} />
           </div>
 
           <Card>
@@ -1034,7 +1034,7 @@ function InventoryTab() {
                 <p className="card-subtitle">Existencias, costo promedio, precio y valorización por ítem.</p>
               </div>
               <Badge tone={(summary?.lowStockCount || 0) > 0 ? 'warning' : 'success'}>
-                {products.length} producto(s)
+                {plural(products.length, 'producto', 'productos')}
               </Badge>
             </div>
             {products.length === 0 ? (
@@ -1399,7 +1399,7 @@ function RankingTab() {
                 <h2 className="card-title">Ranking detallado</h2>
                 <p className="card-subtitle">Cantidad vendida/comprada, veces facturado y monto total.</p>
               </div>
-              <Badge tone="info">{ranking.length} producto(s)</Badge>
+              <Badge tone="info">{plural(ranking.length, 'producto', 'productos')}</Badge>
             </div>
             <div className="table-wrap">
               <table className="table">
@@ -1508,7 +1508,7 @@ function AgingTab() {
               value={money(summary?.total?.amount || 0)}
               icon={Wallet}
               tone="blue"
-              meta={`${summary?.total?.count || 0} factura(s) con saldo pendiente · Al ${formatDate(data.asOf)}`}
+              meta={`${plural(summary?.total?.count, 'factura con saldo pendiente', 'facturas con saldo pendiente')} · Al ${formatDate(data.asOf)}`}
             />
             {AGING_BUCKETS.map((b) => (
               <StatCard
@@ -1517,7 +1517,7 @@ function AgingTab() {
                 value={money(summary?.[b.key]?.amount || 0)}
                 icon={b.key === 'current' ? CheckCircle2 : Clock}
                 tone={b.key === 'current' ? 'green' : b.key === 'd90plus' ? 'red' : b.key === 'd1_30' ? 'teal' : 'orange'}
-                meta={`${summary?.[b.key]?.count || 0} factura(s)`}
+                meta={plural(summary?.[b.key]?.count, 'factura', 'facturas')}
               />
             ))}
           </div>
@@ -1530,10 +1530,10 @@ function AgingTab() {
                   <div>
                     <h2 className="card-title">{b.label}</h2>
                     <p className="card-subtitle">
-                      Saldo pendiente: {money(summary?.[b.key]?.amount || 0)} · {summary?.[b.key]?.count || 0} factura(s)
+                      Saldo pendiente: {money(summary?.[b.key]?.amount || 0)} · {plural(summary?.[b.key]?.count, 'factura', 'facturas')}
                     </p>
                   </div>
-                  <Badge tone={b.tone}>{list.length} registro(s)</Badge>
+                  <Badge tone={b.tone}>{plural(list.length, 'registro', 'registros')}</Badge>
                 </div>
                 {list.length === 0 ? (
                   <div className="small muted" style={{ padding: '14px 16px' }}>
@@ -1573,7 +1573,7 @@ function AgingTab() {
                             <td>{formatDate(inv.dueDate || inv.date)}</td>
                             <td className="num">
                               {inv.daysOverdue > 0 ? (
-                                <Badge tone={b.tone}>{inv.daysOverdue} día(s)</Badge>
+                                <Badge tone={b.tone}>{plural(inv.daysOverdue, 'día', 'días')}</Badge>
                               ) : (
                                 <span className="muted">Al día</span>
                               )}

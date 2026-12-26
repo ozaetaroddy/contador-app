@@ -11,7 +11,7 @@ import {
   PageHeader, ProgressBar, StatCard,
 } from '../components/ui';
 import { CreatorFooter, InfoGrid } from '../components/shared';
-import { formatDateTime, formatDate } from '../lib/format';
+import { formatDateTime, formatDate, plural } from '../lib/format';
 
 const downloadError = (err) =>
   err?.response?.data?.message || err?.message || 'No se pudo descargar el certificado.';
@@ -173,7 +173,7 @@ export default function Certificate() {
                 />
                 <StatCard
                   label="Días restantes"
-                  value={days === null || days === undefined ? '—' : `${days} día(s)`}
+                  value={days === null || days === undefined ? '—' : plural(days, 'día', 'días')}
                   icon={Clock}
                   tone={days !== null && days <= 30 ? 'orange' : 'teal'}
                   meta={status.expiresAt ? `Vence el ${formatDate(status.expiresAt)}` : 'Sin fecha de vencimiento'}
@@ -202,7 +202,7 @@ export default function Certificate() {
               )}
               {!status.isExpired && status.isExpiringSoon && (
                 <Alert tone="warning" title="El certificado está por vencer" style={{ marginBottom: 14 }}>
-                  Quedan {days} día(s) de vigencia. Solicita un certificado renovado a tu proveedor de firma electrónica y reemplázalo a tiempo para evitar interrupciones en la facturación.
+                  {days === 1 ? 'Queda 1 día de vigencia.' : `Quedan ${days} días de vigencia.`} Solicita un certificado renovado a tu proveedor de firma electrónica y reemplázalo a tiempo para evitar interrupciones en la facturación.
                 </Alert>
               )}
 
@@ -223,14 +223,14 @@ export default function Certificate() {
                       { label: 'Titular / sujeto', value: status.subject || '—' },
                       { label: 'Fecha de carga', value: formatDateTime(status.uploadedAt) },
                       { label: 'Fecha de vencimiento', value: status.expiresAt ? formatDateTime(status.expiresAt) : '—' },
-                      { label: 'Días restantes', value: days === null || days === undefined ? '—' : `${days} día(s)` },
+                      { label: 'Días restantes', value: days === null || days === undefined ? '—' : plural(days, 'día', 'días') },
                     ]}
                   />
                   {status.expiresAt && (
                     <div style={{ marginTop: 16 }}>
                       <div className="row between" style={{ marginBottom: 6 }}>
                         <span className="small muted">Vigencia estimada (referencia de 365 días)</span>
-                        <span className="small strong">{days !== null && days !== undefined ? `${Math.max(0, days)} día(s) restantes` : '—'}</span>
+                        <span className="small strong">{days !== null && days !== undefined ? plural(Math.max(0, days), 'día restante', 'días restantes') : '—'}</span>
                       </div>
                       <ProgressBar value={pctValidity} tone={status.isExpired ? 'red' : status.isExpiringSoon ? 'orange' : 'green'} />
                     </div>

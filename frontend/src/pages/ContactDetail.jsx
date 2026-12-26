@@ -16,7 +16,7 @@ import { InfoGrid } from '../components/shared';
 import ContactFormModal from '../components/ContactFormModal';
 import {
   CONTACT_TYPES, PAYMENT_METHODS, contactTypeLabel, formatDate, formatDateTime,
-  invoiceStatus, money, paymentMethodLabel, sriStatus, taxTypeLabel,
+  invoiceStatus, money, paymentMethodLabel, plural, sriStatus, taxTypeLabel,
 } from '../lib/format';
 
 export default function ContactDetail() {
@@ -220,8 +220,8 @@ export default function ContactDetail() {
       </div>
 
       <div className="stats-grid" style={{ marginBottom: 18 }}>
-        <StatCard label="Ventas acumuladas" value={money(balance?.sales?.total ?? stats?.totalSales ?? 0)} meta={`${balance?.sales?.count ?? 0} factura(s) de venta`} icon={FilePlus} tone="green" />
-        <StatCard label="Compras acumuladas" value={money(balance?.purchases?.total ?? stats?.totalPurchases ?? 0)} meta={`${balance?.purchases?.count ?? 0} factura(s) de compra`} icon={FileText} tone="blue" />
+        <StatCard label="Ventas acumuladas" value={money(balance?.sales?.total ?? stats?.totalSales ?? 0)} meta={plural(balance?.sales?.count, 'factura de venta', 'facturas de venta')} icon={FilePlus} tone="green" />
+        <StatCard label="Compras acumuladas" value={money(balance?.purchases?.total ?? stats?.totalPurchases ?? 0)} meta={plural(balance?.purchases?.count, 'factura de compra', 'facturas de compra')} icon={FileText} tone="blue" />
         <StatCard label="Por cobrar" value={money(balance?.receivable ?? 0)} meta="Saldo pendiente de clientes" icon={FileMinus} tone="orange" />
         <StatCard label="Por pagar" value={money(balance?.payable ?? 0)} meta="Saldo pendiente a proveedores" icon={Ban} tone="red" />
       </div>
@@ -288,7 +288,7 @@ export default function ContactDetail() {
                     { label: 'Código de renta por defecto', value: contact.retentionCodeRent || '—' },
                     { label: 'Forma de pago habitual', value: paymentMethodLabel(contact.defaultPaymentMethod) },
                     { label: 'Límite de crédito', value: money(contact.creditLimit || 0) },
-                    { label: 'Días de crédito', value: `${contact.creditDays ?? 0} día(s)` },
+                    { label: 'Días de crédito', value: plural(contact.creditDays, 'día', 'días') },
                   ]}
                 />
               </CardBody>
@@ -356,8 +356,8 @@ export default function ContactDetail() {
         <>
           {invoices.summary && (
             <div className="stats-grid" style={{ marginTop: 14, marginBottom: 14 }}>
-              <StatCard label="Ventas" value={money(invoices.summary.sales?.total ?? 0)} meta={`${invoices.summary.sales?.count ?? 0} factura(s) · Pendiente ${money(invoices.summary.sales?.pending ?? 0)}`} tone="green" />
-              <StatCard label="Compras" value={money(invoices.summary.purchases?.total ?? 0)} meta={`${invoices.summary.purchases?.count ?? 0} factura(s) · Pendiente ${money(invoices.summary.purchases?.pending ?? 0)}`} tone="blue" />
+              <StatCard label="Ventas" value={money(invoices.summary.sales?.total ?? 0)} meta={`${plural(invoices.summary.sales?.count, 'factura', 'facturas')} · Pendiente ${money(invoices.summary.sales?.pending ?? 0)}`} tone="green" />
+              <StatCard label="Compras" value={money(invoices.summary.purchases?.total ?? 0)} meta={`${plural(invoices.summary.purchases?.count, 'factura', 'facturas')} · Pendiente ${money(invoices.summary.purchases?.pending ?? 0)}`} tone="blue" />
             </div>
           )}
           <Card style={{ marginTop: 14 }}>

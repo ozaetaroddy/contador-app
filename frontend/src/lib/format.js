@@ -37,6 +37,12 @@ export const formatDate = (value, fallback = '—') => {
   }).format(d);
 };
 
+/** Devuelve "1 factura" o "2 facturas" según la cantidad. */
+export const plural = (count, singular, pluralForm) => {
+  const n = Number(count) || 0;
+  return `${n} ${n === 1 ? singular : pluralForm}`;
+};
+
 export const addDays = (dateStr, days = 0) => {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}/.test(String(dateStr))) return '';
   const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);

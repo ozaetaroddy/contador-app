@@ -12,7 +12,7 @@ import {
 } from '../components/ui';
 import ProductFormModal from '../components/ProductFormModal';
 import {
-  PRODUCT_TYPES, formatDate, formatDateTime, money, number as fmtNumber,
+  PRODUCT_TYPES, formatDate, formatDateTime, money, number as fmtNumber, plural,
 } from '../lib/format';
 
 const MOVEMENT_LABELS = {
@@ -296,9 +296,9 @@ function StockModal({ open, onClose, product, canWrite, onChanged }) {
           ) : (
             <>
               <div className="row gap-8 mb-12" style={{ flexWrap: 'wrap' }}>
-                <Badge tone="neutral">{`${lotsData.lots.length} lote(s)`}</Badge>
+                <Badge tone="neutral">{plural(lotsData.lots.length, 'lote', 'lotes')}</Badge>
                 {lotsData.expiringSoonCount > 0 && <Badge tone="warning">{`${lotsData.expiringSoonCount} por vencer (30 días)`}</Badge>}
-                {lotsData.expiredCount > 0 && <Badge tone="danger">{`${lotsData.expiredCount} vencido(s)`}</Badge>}
+                {lotsData.expiredCount > 0 && <Badge tone="danger">{plural(lotsData.expiredCount, 'vencido', 'vencidos')}</Badge>}
               </div>
               <div className="table-wrap">
                 <table className="table">
@@ -467,14 +467,14 @@ export default function Products() {
       {error && <Alert tone="danger" style={{ marginBottom: 14 }}>{error}</Alert>}
 
       {lowStock.length > 0 && (
-        <Alert tone="warning" icon={AlertTriangle} title={`${lowStock.length} producto(s) con stock bajo`} style={{ marginBottom: 14 }}>
+        <Alert tone="warning" icon={AlertTriangle} title={plural(lowStock.length, 'producto con stock bajo', 'productos con stock bajo')} style={{ marginBottom: 14 }}>
           {lowStock.slice(0, 5).map((p) => `${p.code} ${p.name} (${fmtNumber(p.stock, 0)}/${fmtNumber(p.minStock, 0)})`).join(' · ')}
           {lowStock.length > 5 ? ` y ${lowStock.length - 5} más` : ''}. Revisa el filtro «Solo stock bajo» para reponerlos.
         </Alert>
       )}
 
       <div className="stats-grid" style={{ marginBottom: 16 }}>
-        <StatCard label="Valor del inventario (costo)" value={money(summary?.totalAtCost || 0)} meta={`${summary?.productCount || 0} producto(s) con stock`} icon={Boxes} tone="blue" />
+        <StatCard label="Valor del inventario (costo)" value={money(summary?.totalAtCost || 0)} meta={plural(summary?.productCount, 'producto con stock', 'productos con stock')} icon={Boxes} tone="blue" />
         <StatCard label="Valor potencial de venta" value={money(summary?.totalAtPrice || 0)} meta="Stock × precio de venta" icon={Boxes} tone="green" />
         <StatCard label="Unidades en stock" value={fmtNumber(summary?.totalUnits || 0, 2)} meta="Suma de unidades de productos activos" icon={Boxes} tone="orange" />
         <StatCard label="Productos con stock bajo" value={lowStock.length} meta="Stock actual ≤ stock mínimo" icon={AlertTriangle} tone="red" />

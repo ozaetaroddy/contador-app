@@ -13,7 +13,7 @@ import {
 import { CreatorFooter, InfoGrid, SriMessages } from '../components/shared';
 import {
   CREDIT_NOTE_REASONS, DEBIT_NOTE_REASONS, formatDate, formatDateTime, money,
-  number as fmtNumber, sriStatus,
+  number as fmtNumber, plural, sriStatus,
 } from '../lib/format';
 
 export default function NoteDetail({ kind = 'credit' }) {
@@ -232,7 +232,7 @@ export default function NoteDetail({ kind = 'credit' }) {
           </Card>
 
           <Card>
-            <CardHeader title="Ítems" subtitle={`${(note.items || []).length} línea(s)`} />
+            <CardHeader title="Ítems" subtitle={plural((note.items || []).length, 'línea', 'líneas')} />
             <CardBody flush>
               <div className="table-wrap">
                 <table className="table">

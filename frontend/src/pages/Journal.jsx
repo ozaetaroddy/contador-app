@@ -12,7 +12,7 @@ import {
   Textarea,
 } from '../components/ui';
 import { InfoGrid, SearchableSelect, newLineKey } from '../components/shared';
-import { dateInput, formatDate, formatDateTime, money, number as fmtNumber } from '../lib/format';
+import { dateInput, formatDate, formatDateTime, money, number as fmtNumber, plural } from '../lib/format';
 
 const STATUS = {
   draft: { label: 'Borrador', tone: 'neutral' },
@@ -567,7 +567,7 @@ function LedgerModal({ account, from, to, onClose }) {
               value={money(data.totals?.balance || 0)}
               icon={BookOpen}
               tone="green"
-              meta={`${data.pagination?.total || 0} movimiento(s)`}
+              meta={plural(data.pagination?.total, 'movimiento', 'movimientos')}
             />
           </div>
           {data.movements?.length === 0 ? (
@@ -1076,7 +1076,7 @@ export default function Journal() {
           ) : balance && (
             <>
               <div className="stat-grid" style={{ marginBottom: 16 }}>
-                <StatCard label="Total débitos" value={money(balance.totals?.debit || 0)} icon={Wallet} tone="blue" meta={`${balance.accounts?.length || 0} cuenta(s) con movimiento`} />
+                <StatCard label="Total débitos" value={money(balance.totals?.debit || 0)} icon={Wallet} tone="blue" meta={plural(balance.accounts?.length, 'cuenta con movimiento', 'cuentas con movimiento')} />
                 <StatCard label="Total créditos" value={money(balance.totals?.credit || 0)} icon={Wallet} tone="orange" />
                 <StatCard
                   label="Diferencia"

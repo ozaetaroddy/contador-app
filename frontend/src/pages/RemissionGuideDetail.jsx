@@ -12,7 +12,7 @@ import {
 } from '../components/ui';
 import { CreatorFooter, InfoGrid, SriMessages } from '../components/shared';
 import {
-  MOTIVOS_TRASLADO, formatDate, formatDateTime, money, number as fmtNumber, sriStatus,
+  MOTIVOS_TRASLADO, formatDate, formatDateTime, money, number as fmtNumber, plural, sriStatus,
   taxTypeLabel,
 } from '../lib/format';
 
@@ -278,7 +278,7 @@ export default function RemissionGuideDetail() {
           </Card>
 
           <Card>
-            <CardHeader title="Ítems transportados" subtitle={`${(guide.items || []).length} línea(s)`} />
+            <CardHeader title="Ítems transportados" subtitle={plural((guide.items || []).length, 'línea', 'líneas')} />
             <CardBody flush>
               <div className="table-wrap">
                 <table className="table">

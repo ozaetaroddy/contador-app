@@ -13,7 +13,7 @@ import {
 import { CreatorFooter, InfoGrid, SriMessages } from '../components/shared';
 import {
   IVA_RETENTION_OPTIONS, RENT_RETENTION_OPTIONS, SUSTENTO_TYPES, formatDate,
-  formatDateTime, money, sriStatus, taxTypeLabel,
+  formatDateTime, money, plural, sriStatus, taxTypeLabel,
 } from '../lib/format';
 
 export default function RetentionDetail() {
@@ -208,7 +208,7 @@ export default function RetentionDetail() {
           </Card>
 
           <Card>
-            <CardHeader title="Retenciones de renta" subtitle={`${rent.length} línea(s)`} />
+            <CardHeader title="Retenciones de renta" subtitle={plural(rent.length, 'línea', 'líneas')} />
             <CardBody flush>
               {rent.length === 0 ? (
                 <div className="small muted" style={{ padding: 16 }}>Sin retención de renta.</div>
@@ -240,7 +240,7 @@ export default function RetentionDetail() {
           </Card>
 
           <Card>
-            <CardHeader title="Retenciones de IVA" subtitle={`${iva.length} línea(s)`} />
+            <CardHeader title="Retenciones de IVA" subtitle={plural(iva.length, 'línea', 'líneas')} />
             <CardBody flush>
               {iva.length === 0 ? (
                 <div className="small muted" style={{ padding: 16 }}>Sin retención de IVA.</div>

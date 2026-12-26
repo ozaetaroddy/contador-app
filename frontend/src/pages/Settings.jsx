@@ -21,7 +21,7 @@ import ImagePicker, { UserAvatar } from '../components/Media';
 import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 import {
   COMPANY_ROLES, GLOBAL_ROLES, REGIMENES, companyRoleLabel, formatDate,
-  formatDateTime, globalRoleLabel, initials, isEmail, onlyDigits, regimenLabel,
+  formatDateTime, globalRoleLabel, initials, isEmail, onlyDigits, plural, regimenLabel,
 } from '../lib/format';
 
 /* ═══════════════════════════ PERFIL ═══════════════════════════ */
@@ -1012,7 +1012,7 @@ function MembersTab() {
             <p className="card-subtitle">Usuarios con acceso a {activeCompany?.nombreComercial || activeCompany?.razonSocial}. El propietario siempre tiene control total.</p>
           </div>
           <div className="row gap-8">
-            <Badge tone="neutral">{members.length} miembro(s)</Badge>
+            <Badge tone="neutral">{plural(members.length, 'miembro', 'miembros')}</Badge>
             <Button variant="ghost" size="sm" icon={RefreshCw} onClick={load} loading={loading}>Actualizar</Button>
           </div>
         </div>
@@ -1738,7 +1738,7 @@ function UsersTab() {
             <p className="card-subtitle">Cuentas globales registradas. La desactivación impide el inicio de sesión sin borrar el historial.</p>
           </div>
           <div className="row gap-8">
-            <Badge tone="neutral">{total} usuario(s)</Badge>
+            <Badge tone="neutral">{plural(total, 'usuario', 'usuarios')}</Badge>
             <Button variant="secondary" icon={RefreshCw} onClick={load} loading={loading}>Actualizar</Button>
             <Button variant="primary" icon={Plus} onClick={() => { setEditing(null); setFormOpen(true); }}>
               Nuevo usuario

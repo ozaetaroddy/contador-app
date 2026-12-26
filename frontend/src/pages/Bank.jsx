@@ -15,7 +15,7 @@ import {
 import { InfoGrid, SearchableSelect } from '../components/shared';
 import {
   dateInput, formatDate, formatDateTime, money, number as fmtNumber, pickContactName,
-  todayISO,
+  plural, todayISO,
 } from '../lib/format';
 
 const SOURCE_LABELS = {
@@ -321,7 +321,7 @@ function ImportCsvModal({ open, onClose, onImported, onUndoBatch }) {
         <div>
           <Alert tone={result.errorCount > 0 ? 'warning' : 'success'} title="Importación completada" style={{ marginBottom: 14 }}>
             {result.message}
-            {result.errorCount > 0 ? ` · ${result.errorCount} fila(s) con errores no se importaron.` : ' · Todas las filas fueron válidas.'}
+            {result.errorCount > 0 ? ` · ${plural(result.errorCount, 'fila con errores no se importó', 'filas con errores no se importaron')}.` : ' · Todas las filas fueron válidas.'}
           </Alert>
           {Array.isArray(result.errors) && result.errors.length > 0 && (
             <Card>
@@ -982,7 +982,7 @@ export default function Bank() {
           value={money(summary?.total?.credits || 0)}
           icon={ArrowDownLeft}
           tone="green"
-          meta={`${summary?.total?.count ? fmtNumber(summary.total.count, 0) : 0} movimiento(s) registrados`}
+          meta={plural(summary?.total?.count || 0, 'movimiento registrado', 'movimientos registrados')}
         />
         <StatCard
           label="Salidas (débitos)"

@@ -12,7 +12,7 @@ import {
   StatCard, Tabs, Textarea,
 } from '../components/ui';
 import {
-  ACCOUNT_TYPES, accountTypeLabel, dateInput, formatDate, money, number as fmtNumber,
+  ACCOUNT_TYPES, accountTypeLabel, dateInput, formatDate, money, number as fmtNumber, plural,
 } from '../lib/format';
 
 const TYPE_TONES = {
@@ -314,7 +314,7 @@ function LedgerModal({ account, from, to, onClose }) {
               value={money(data.totals?.balance || 0)}
               icon={BookOpen}
               tone="green"
-              meta={data.movements?.length ? `${data.pagination?.total || 0} movimiento(s)` : 'Sin movimientos'}
+              meta={data.movements?.length ? plural(data.pagination?.total, 'movimiento', 'movimientos') : 'Sin movimientos'}
             />
           </div>
           {data.movements?.length === 0 ? (

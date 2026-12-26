@@ -5,7 +5,7 @@ import {
 import { Button, Field, IconButton, Input, Select } from './ui';
 import ProductPicker from './ProductPicker';
 import SearchableSelect from './SearchableSelect';
-import { UNITS, money, number as fmtNumber } from '../lib/format';
+import { UNITS, money, number as fmtNumber, plural } from '../lib/format';
 
 export { SearchableSelect };
 
@@ -407,7 +407,7 @@ export function LineItemsEditor({
         </table>
       </div>
       <div className="row between mt-8" style={{ gap: 12, flexWrap: 'wrap' }}>
-        <span className="xsmall muted">{items.length === 0 ? emptyHint : `${items.length} línea(s)`}</span>
+        <span className="xsmall muted">{items.length === 0 ? emptyHint : plural(items.length, 'línea', 'líneas')}</span>
         <Button variant="secondary" size="sm" icon={Plus} onClick={add} disabled={disabled}>
           {addLabel}
         </Button>

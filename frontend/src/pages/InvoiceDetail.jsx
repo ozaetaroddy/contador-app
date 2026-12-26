@@ -17,7 +17,7 @@ import {
 } from '../components/shared';
 import {
   PAYMENT_METHODS, formatDate, formatDateTime, invoiceStatus, money,
-  paymentMethodLabel, sriStatus, number as fmtNumber, taxTypeLabel,
+  paymentMethodLabel, plural, sriStatus, number as fmtNumber, taxTypeLabel,
 } from '../lib/format';
 
 export default function InvoiceDetail({ type = 'sale' }) {
@@ -283,7 +283,7 @@ export default function InvoiceDetail({ type = 'sale' }) {
                   { label: 'Fecha de emisión', value: formatDate(invoice.date) },
                   { label: 'Vencimiento', value: formatDate(invoice.dueDate) },
                   { label: 'Forma de pago', value: paymentMethodLabel(invoice.paymentMethod) },
-                  { label: 'Días de crédito', value: `${invoice.paymentTerms || 0} día(s)` },
+                  { label: 'Días de crédito', value: plural(invoice.paymentTerms, 'día', 'días') },
                   { label: 'Moneda', value: invoice.currency || 'USD' },
                   {
                     label: isPurchase ? 'Proveedor' : 'Cliente',
@@ -307,7 +307,7 @@ export default function InvoiceDetail({ type = 'sale' }) {
           </Card>
 
           <Card>
-            <CardHeader title="Detalle de ítems" subtitle={`${(invoice.items || []).length} línea(s) del comprobante`} />
+            <CardHeader title="Detalle de ítems" subtitle={`${plural((invoice.items || []).length, 'línea', 'líneas')} del comprobante`} />
             <CardBody flush>
               <div className="table-wrap">
                 <table className="table">
@@ -429,7 +429,7 @@ export default function InvoiceDetail({ type = 'sale' }) {
           </Card>
 
           <Card>
-            <CardHeader title="Historial de pagos" subtitle={`${(invoice.paymentHistory || []).length} pago(s) registrado(s)`} />
+            <CardHeader title="Historial de pagos" subtitle={plural((invoice.paymentHistory || []).length, 'pago registrado', 'pagos registrados')} />
             <CardBody>
               {!invoice.paymentHistory?.length ? (
                 <div className="small muted center" style={{ padding: '12px 0' }}>
