@@ -558,15 +558,15 @@ export default function ChartOfAccounts() {
               <span style={{ width: 22, flexShrink: 0 }} />
             )}
             <span className="mono strong" style={{ minWidth: 82, fontSize: 12 }}>{node.code}</span>
-            <span className="grow" style={{ minWidth: 0, fontWeight: depth < 2 ? 650 : 500 }}>
+            <span className="grow" style={{ minWidth: 0, fontWeight: node.isPostable === false ? 650 : 500 }}>
               {node.name}
-              {node.description && depth >= 2 && (
+              {node.description && node.isPostable !== false && (
                 <span className="sub" style={{ display: 'block', fontWeight: 400 }}>{node.description}</span>
               )}
             </span>
             <span className="row gap-8" style={{ flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              {depth < 2 && <Badge tone="neutral">Grupo</Badge>}
-              {node.isPostable !== false && depth >= 2 && <Badge tone="info">Imputable</Badge>}
+              {node.isPostable === false && <Badge tone="neutral">Grupo</Badge>}
+              {node.isPostable !== false && <Badge tone="info">Imputable</Badge>}
               {node.isContraAccount && <Badge tone="purple">Contra</Badge>}
               {node.isSystem && <Badge tone="neutral">Sistema</Badge>}
               {node.active === false && <Badge tone="warning">Inactiva</Badge>}

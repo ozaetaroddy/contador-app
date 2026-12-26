@@ -90,21 +90,26 @@ const DEFAULT_PLAN = [
   { code: '2.2.01', name: 'Préstamos bancarios largo plazo', type: 'pasivo' },
   // ── PATRIMONIO ──
   { code: '3', name: 'PATRIMONIO', type: 'patrimonio', description: 'Total patrimonio' },
+  { code: '3.1', name: 'Patrimonio', type: 'patrimonio' },
   { code: '3.1.01', name: 'Capital social', type: 'patrimonio' },
   { code: '3.1.02', name: 'Resultados acumulados', type: 'patrimonio' },
   { code: '3.1.03', name: 'Resultado del ejercicio', type: 'patrimonio' },
   // ── INGRESOS ──
   { code: '4', name: 'INGRESOS', type: 'ingreso', description: 'Total ingresos' },
+  { code: '4.1', name: 'Ingresos operacionales', type: 'ingreso' },
   { code: '4.1.01', name: 'Ventas', type: 'ingreso' },
   { code: '4.1.02', name: 'Servicios prestados', type: 'ingreso' },
   { code: '4.1.03', name: 'Descuentos en ventas', type: 'ingreso', isContraAccount: true },
+  { code: '4.2', name: 'Otros ingresos', type: 'ingreso' },
   { code: '4.2.01', name: 'Otros ingresos', type: 'ingreso' },
   // ── COSTOS ──
   { code: '5', name: 'COSTOS', type: 'costo', description: 'Total costos' },
+  { code: '5.1', name: 'Costos operacionales', type: 'costo' },
   { code: '5.1.01', name: 'Costo de ventas', type: 'costo' },
   { code: '5.1.02', name: 'Costo de servicios', type: 'costo' },
   // ── GASTOS ──
   { code: '6', name: 'GASTOS', type: 'gasto', description: 'Total gastos operativos' },
+  { code: '6.1', name: 'Gastos operativos', type: 'gasto' },
   { code: '6.1.01', name: 'Sueldos y salarios', type: 'gasto' },
   { code: '6.1.02', name: 'Aportes patronales IESS', type: 'gasto' },
   { code: '6.1.03', name: 'Beneficios sociales', type: 'gasto' },
@@ -117,6 +122,7 @@ const DEFAULT_PLAN = [
   { code: '6.1.10', name: 'Seguros', type: 'gasto' },
   { code: '6.1.11', name: 'Depreciaciones', type: 'gasto' },
   { code: '6.1.12', name: 'Otros gastos administrativos', type: 'gasto' },
+  { code: '6.2', name: 'Gastos financieros', type: 'gasto' },
   { code: '6.2.01', name: 'Gastos financieros', type: 'gasto' },
   { code: '6.2.02', name: 'Comisiones bancarias', type: 'gasto' },
 ];
@@ -492,3 +498,4 @@ router.delete(
 );
 
 module.exports = router;
+module.exports.DEFAULT_PLAN = DEFAULT_PLAN;
