@@ -56,7 +56,7 @@ export default function RemissionGuideDetail() {
       } else if (data?.estado === 'DEVUELTA' || data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió la guía. Revisa los mensajes.');
       } else {
-        toast.info(`Guía enviada al SRI. Estado: ${data?.estado || data?.sriStatus || 'en proceso'}`);
+        toast.info(`Guía enviada al SRI. Estado: ${sriStatus(data?.sriStatus || 'sent').label}`);
       }
       await load();
     } catch (err) {
@@ -73,7 +73,7 @@ export default function RemissionGuideDetail() {
       } else if (data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió la guía.');
       } else {
-        toast.info(`Estado actual en el SRI: ${data?.sriStatus || 'pendiente'}`);
+        toast.info(`Estado actual en el SRI: ${sriStatus(data?.sriStatus || 'pending').label}`);
       }
       await load();
     } catch (err) {

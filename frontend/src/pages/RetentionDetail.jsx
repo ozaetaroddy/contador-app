@@ -56,7 +56,7 @@ export default function RetentionDetail() {
       } else if (data?.estado === 'DEVUELTA' || data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió la retención. Revisa los mensajes.');
       } else {
-        toast.info(`Retención enviada al SRI. Estado: ${data?.estado || data?.sriStatus || 'en proceso'}`);
+        toast.info(`Retención enviada al SRI. Estado: ${sriStatus(data?.sriStatus || 'sent').label}`);
       }
       await load();
     } catch (err) {
@@ -73,7 +73,7 @@ export default function RetentionDetail() {
       } else if (data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió la retención.');
       } else {
-        toast.info(`Estado actual en el SRI: ${data?.sriStatus || 'pendiente'}`);
+        toast.info(`Estado actual en el SRI: ${sriStatus(data?.sriStatus || 'pending').label}`);
       }
       await load();
     } catch (err) {

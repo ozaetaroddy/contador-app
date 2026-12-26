@@ -61,7 +61,7 @@ export default function NoteDetail({ kind = 'credit' }) {
       } else if (data?.estado === 'DEVUELTA' || data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió el documento. Revisa los mensajes.');
       } else {
-        toast.info(`Documento enviado al SRI. Estado: ${data?.estado || data?.sriStatus || 'en proceso'}`);
+        toast.info(`Documento enviado al SRI. Estado: ${sriStatus(data?.sriStatus || 'sent').label}`);
       }
       await load();
     } catch (err) {
@@ -78,7 +78,7 @@ export default function NoteDetail({ kind = 'credit' }) {
       } else if (data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió el documento.');
       } else {
-        toast.info(`Estado actual en el SRI: ${data?.sriStatus || 'pendiente'}`);
+        toast.info(`Estado actual en el SRI: ${sriStatus(data?.sriStatus || 'pending').label}`);
       }
       await load();
     } catch (err) {
