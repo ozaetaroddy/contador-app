@@ -26,9 +26,13 @@ export function CompanyProvider({ children }) {
   // Indica si ya se consultaron las empresas del usuario actual. Evita que
   // RequireCompany redirija a /empresas antes de restaurar la empresa activa.
   const [companiesLoaded, setCompaniesLoaded] = useState(false);
+  // Solo recargar empresas cuando cambia la identidad del usuario. Cambios de
+  // perfil/preferencias crean un objeto `user` nuevo pero no deben desmontar
+  // la página activa ni perder su estado (pestaña, borradores, etc.).
+  const userId = user?.id || user?._id || null;
 
   const refreshCompanies = useCallback(async () => {
-    if (!user) {
+    if (!userId) {
       setCompanies([]);
       return [];
     }
@@ -58,11 +62,11 @@ export function CompanyProvider({ children }) {
       setLoading(false);
       setCompaniesLoaded(true);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     if (authLoading) return;
-    if (user) {
+    if (userId) {
       setCompaniesLoaded(false);
       refreshCompanies();
     } else {
@@ -70,7 +74,7 @@ export function CompanyProvider({ children }) {
       setActiveCompany(null);
       setCompaniesLoaded(false);
     }
-  }, [user, authLoading, refreshCompanies]);
+  }, [userId, authLoading, refreshCompanies]);
 
   useEffect(() => {
     const onCleared = () => {
