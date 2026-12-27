@@ -1,6 +1,11 @@
 const mongoose = require('mongoose');
 const Joi = require('joi');
-const { createSriClient, emitirFactura, emitirRetencion } = require('../services/sri.service');
+const {
+  createSriClient,
+  emitirFactura,
+  emitirRetencion,
+  describeSriEmissionError,
+} = require('../services/sri.service');
 const Company = require('../models/Company');
 const Invoice = require('../models/Invoice');
 const Retention = require('../models/Retention');
@@ -144,6 +149,9 @@ const buildFacturaPayloadFromInvoice = (invoice) => {
   const totalSinImpuestos = Number(
     items.reduce((sum, it) => sum + lineBase(it), 0).toFixed(2)
   );
+  const totalDescuento = Number(
+    items.reduce((sum, it) => sum + Number(it.discount || 0), 0).toFixed(2)
+  );
   const formaPago = getPaymentMethodCode(invoice.paymentMethod);
 
   return {
@@ -152,6 +160,7 @@ const buildFacturaPayloadFromInvoice = (invoice) => {
     razonSocialComprador: invoice.contact?.name || 'CONSUMIDOR FINAL',
     identificacionComprador: invoice.contact?.taxId || '9999999999999',
     totalSinImpuestos,
+    totalDescuento,
     totalConImpuestos,
     propina: 0,
     importeTotal: Number((invoice.total || 0).toFixed(2)),
@@ -241,17 +250,20 @@ exports.emitir = async (req, res, next) => {
       resultado = await emitirFactura(sriClient, payload);
     } catch (sriErr) {
       log('error', `[${shortId(invoice?._id)}] Error técnico SRI: ${sriErr.message}`);
+      const info = describeSriEmissionError(sriErr);
       if (invoice) {
-        invoice.sriStatus = 'error';
         invoice.markAsReturned([
-          { codigo: 'TECH', mensaje: sriErr.message, tipo: 'error' },
+          { codigo: info.code || 'TECH', mensaje: sriErr.message, tipo: 'error' },
         ]);
-        if (sriErr.claveAcceso) invoice.claveAcceso = sriErr.claveAcceso;
+        if (info.claveAcceso) invoice.claveAcceso = info.claveAcceso;
+        if (info.xmlFirmado) invoice.xmlFirmado = info.xmlFirmado;
         await invoice.save();
       }
-      return res.status(502).json({
-        message: 'Error al comunicarse con el SRI. Se puede reintentar.',
-        detail: sriErr.message,
+      return res.status(info.status).json({
+        message: info.message,
+        detail: info.detail,
+        code: info.code,
+        retryable: info.retryable,
         sriStatus: invoice?.sriStatus,
         invoiceId: invoice?._id || null,
       });
@@ -414,19 +426,21 @@ exports.emitirRetencionSRI = async (req, res, next) => {
     const fechaRet = formatSRI(retention.date);
     const fechaSustento = formatSRI(sustento.fechaEmision || retention.date);
 
-    // Construir líneas de impuestos (renta + IVA)
-    const impuestos = [
+    // Documento de sustento enlazado (si existe) para obtener base e IVA reales
+    const linkedInvoice = retention.invoice
+      ? await Invoice.findOne({
+          _id: retention.invoice,
+          company: req.company._id,
+        })
+      : null;
+
+    const retenciones = [
       ...(retention.rentRetentions || []).map((r) => ({
         codigo: '1', // 1 = Renta
         codigoRetencion: r.codigo,
         baseImponible: Number(r.baseImponible),
         porcentajeRetener: Number(r.porcentaje),
         valorRetenido: Number(r.valor),
-        codigoDocSustento: sustento.codigo || '01',
-        numDocSustento: sustento.numero,
-        fechaEmisionDocSustento: fechaSustento,
-        // 🔧 FIX 3: incluir autorización del sustento si existe
-        numAutDocSustento: sustento.numeroAutorizacion || undefined,
       })),
       ...(retention.ivaRetentions || []).map((r) => ({
         codigo: '2', // 2 = IVA
@@ -434,34 +448,73 @@ exports.emitirRetencionSRI = async (req, res, next) => {
         baseImponible: Number(r.baseImponible),
         porcentajeRetener: Number(r.porcentaje),
         valorRetenido: Number(r.valor),
-        codigoDocSustento: sustento.codigo || '01',
-        numDocSustento: sustento.numero,
-        fechaEmisionDocSustento: fechaSustento,
-        numAutDocSustento: sustento.numeroAutorizacion || undefined,
       })),
     ];
 
-    if (impuestos.length === 0) {
+    if (retenciones.length === 0) {
       return res.status(400).json({
         message: 'La retención no tiene impuestos para declarar (Renta o IVA)',
       });
     }
 
-    // 🔧 FIX 2: tipoComprobante viene del sustento, no de invoiceRef
+    // Impuestos del comprobante de sustento (base, tarifa y valor del IVA)
+    const invoiceItems = Array.isArray(linkedInvoice?.items) ? linkedInvoice.items : [];
+    const invoiceTaxes = buildTaxTotalsFromItems(invoiceItems);
+    const importeTotalSustento = Number(
+      sustento.importeTotal || linkedInvoice?.total || retention.totalSustento || 0
+    );
+    const totalSinImpuestosSustento = invoiceItems.length > 0
+      ? Number(invoiceItems.reduce((s, it) => s + lineBase(it), 0).toFixed(2))
+      : Number(
+          (
+            importeTotalSustento /
+            (invoiceTaxes.length ? 1 + Number(invoiceTaxes[0].tarifa || 0) / 100 : 1.15)
+          ).toFixed(2)
+        );
+
+    const impuestosDocSustento = invoiceTaxes.length > 0
+      ? invoiceTaxes.map((t) => ({
+          codImpuestoDocSustento: '2',
+          codigoPorcentaje: String(t.codigoPorcentaje),
+          baseImponible: Number(t.baseImponible),
+          tarifa: Number(t.tarifa),
+          valorImpuesto: Number(t.valor),
+        }))
+      : [{
+          codImpuestoDocSustento: '2',
+          codigoPorcentaje: '4',
+          baseImponible: totalSinImpuestosSustento,
+          tarifa: 15,
+          valorImpuesto: Number((importeTotalSustento - totalSinImpuestosSustento).toFixed(2)),
+        }];
+
     const retentionData = {
       fechaEmision: fechaRet,
       tipoIdentificacionSujetoRetenido: supplier.taxType || '04',
       razonSocialSujetoRetenido: supplier.name,
       identificacionSujetoRetenido: supplier.taxId,
       periodoFiscal: periodoSRI(retention.date),
-      tipoComprobante: sustento.codigo || '01',
-      numeroComprobante: sustento.numero,
-      fechaEmisionComprobante: fechaSustento,
-      // 🔧 FIX 5: incluir datos del agente
-      contribuyenteEspecial: company.contribuyenteEspecial || undefined,
-      agenteRetencion: company.agenteRetencion,
-      obligadoContabilidad: company.obligadoContabilidad !== false,
-      impuestos,
+      parteRel: 'NO',
+      docsSustento: [
+        {
+          codSustento: sustento.codigo || '01',
+          codDocSustento: sustento.codigo || '01',
+          numDocSustento: sustento.numero,
+          fechaEmisionDocSustento: fechaSustento,
+          numAutDocSustento: sustento.numeroAutorizacion || '',
+          pagoLocExt: '01',
+          totalSinImpuestos: totalSinImpuestosSustento,
+          importeTotal: Number(importeTotalSustento.toFixed(2)),
+          impuestosDocSustento,
+          retenciones,
+          pagos: [
+            {
+              formaPago: getPaymentMethodCode(linkedInvoice?.paymentMethod),
+              total: Number(importeTotalSustento.toFixed(2)),
+            },
+          ],
+        },
+      ],
     };
 
     // Marcar 'sent' antes de llamar
@@ -477,13 +530,16 @@ exports.emitirRetencionSRI = async (req, res, next) => {
       result = await emitirRetencion(sriClient, retentionData);
     } catch (sriErr) {
       log('error', `[${shortId(retention._id)}] Error técnico: ${sriErr.message}`);
-      retention.sriStatus = 'error';
-      retention.markAsReturned([{ codigo: 'TECH', mensaje: sriErr.message, tipo: 'error' }]);
-      if (sriErr.claveAcceso) retention.claveAcceso = sriErr.claveAcceso;
+      const info = describeSriEmissionError(sriErr);
+      retention.markAsReturned([{ codigo: info.code || 'TECH', mensaje: sriErr.message, tipo: 'error' }]);
+      if (info.claveAcceso) retention.claveAcceso = info.claveAcceso;
+      if (info.xmlFirmado) retention.xmlFirmado = info.xmlFirmado;
       await retention.save();
-      return res.status(502).json({
-        message: 'Error al comunicarse con el SRI. Se puede reintentar.',
-        detail: sriErr.message,
+      return res.status(info.status).json({
+        message: info.message,
+        detail: info.detail,
+        code: info.code,
+        retryable: info.retryable,
         sriStatus: retention.sriStatus,
       });
     }

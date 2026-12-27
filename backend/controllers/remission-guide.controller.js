@@ -1,6 +1,10 @@
 const mongoose = require('mongoose');
 const Joi = require('joi');
-const { createSriClient, emitirGuiaRemision } = require('../services/sri.service');
+const {
+  createSriClient,
+  emitirGuiaRemision,
+  describeSriEmissionError,
+} = require('../services/sri.service');
 const { generateRemissionGuideRide } = require('../services/remission-guide-ride.service');
 const RemissionGuide = require('../models/RemissionGuide');
 const Company = require('../models/Company');
@@ -920,18 +924,22 @@ exports.emitToSri = async (req, res, next) => {
       result = await emitirGuiaRemision(sriClient, guiaData);
     } catch (sriErr) {
       log('error', `[${shortId(guide._id)}] Error técnico al emitir ${guide.number}: ${sriErr.message}`);
+      const info = describeSriEmissionError(sriErr);
       guide.sriStatus = 'error';
       guide.sriMessages = [
-        { codigo: 'TECH', mensaje: sriErr.message, tipo: 'error' },
+        { codigo: info.code || 'TECH', mensaje: sriErr.message, tipo: 'error' },
       ];
-      if (sriErr.claveAcceso) guide.claveAcceso = sriErr.claveAcceso;
+      if (info.claveAcceso) guide.claveAcceso = info.claveAcceso;
+      if (info.xmlFirmado) guide.xmlFirmado = info.xmlFirmado;
       guide.updatedBy = req.user._id;
       await guide.save().catch((saveErr) => {
         log('error', `No se pudo guardar estado de error de ${guide.number}: ${saveErr.message}`);
       });
-      return res.status(502).json({
-        message: 'Error al comunicarse con el SRI. Se puede reintentar.',
-        detail: sriErr.message,
+      return res.status(info.status).json({
+        message: info.message,
+        detail: info.detail,
+        code: info.code,
+        retryable: info.retryable,
         sriStatus: guide.sriStatus,
       });
     }

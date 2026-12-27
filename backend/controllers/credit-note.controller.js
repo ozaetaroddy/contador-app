@@ -1,6 +1,10 @@
 const mongoose = require('mongoose');
 const Joi = require('joi');
-const { createSriClient, emitirNotaCredito } = require('../services/sri.service');
+const {
+  createSriClient,
+  emitirNotaCredito,
+  describeSriEmissionError,
+} = require('../services/sri.service');
 const { generateCreditNoteRide } = require('../services/credit-note-ride.service'); // 🔧 MEJORA 6
 const CreditNote = require('../models/CreditNote');
 const Company = require('../models/Company');
@@ -437,7 +441,7 @@ exports.emitToSri = async (req, res, next) => {
         const base = lineBase(it);
         const taxRate = Number(it.taxRate ?? 0);
         return {
-          codigoInterno: it.productCode || `ITEM${i + 1}`,
+          codigoPrincipal: it.productCode || `ITEM${i + 1}`,
           descripcion: it.description,
           cantidad: it.quantity,
           precioUnitario: it.unitPrice,
@@ -467,16 +471,20 @@ exports.emitToSri = async (req, res, next) => {
       result = await emitirNotaCredito(sriClient, notaData);
     } catch (sriErr) {
       log('error', `[${shortId(cn._id)}] Error técnico al emitir ${cn.number}: ${sriErr.message}`);
-      cn.sriStatus = 'error';
+      const info = describeSriEmissionError(sriErr);
       cn.markAsReturned([
-        { codigo: 'TECH', mensaje: sriErr.message, tipo: 'error' },
+        { codigo: info.code || 'TECH', mensaje: sriErr.message, tipo: 'error' },
       ]);
-      // 🔧 MEJORA 4: preservar claveAcceso si el SDK la generó antes de fallar
-      if (sriErr.claveAcceso) cn.claveAcceso = sriErr.claveAcceso;
+      // 🔧 MEJORA 4: preservar claveAcceso/XML si el SDK los generó antes de fallar
+      if (info.claveAcceso) cn.claveAcceso = info.claveAcceso;
+      if (info.xmlFirmado) cn.xmlFirmado = info.xmlFirmado;
+      cn.updatedBy = req.user._id;
       await cn.save();
-      return res.status(502).json({
-        message: 'Error al comunicarse con el SRI. Se puede reintentar.',
-        detail: sriErr.message,
+      return res.status(info.status).json({
+        message: info.message,
+        detail: info.detail,
+        code: info.code,
+        retryable: info.retryable,
         sriStatus: cn.sriStatus,
       });
     }

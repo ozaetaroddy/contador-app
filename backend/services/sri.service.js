@@ -156,6 +156,72 @@ function isTransientSriError(err) {
 }
 
 // ═══════════════════════════════════════════════════
+// Clasificación de errores de emisión
+// ═══════════════════════════════════════════════════
+
+const VALIDATION_ERROR_CODES = new Set([
+  'VALIDATION',
+  'XML_BUILD',
+  'XML_STRUCTURE',
+  'CONFIGURATION',
+]);
+
+/**
+ * Traduce un error lanzado por la librería SRI a una respuesta HTTP clara.
+ * Distingue errores de datos/firma (no reintentar sin corregir) de errores
+ * de comunicación (reintentables).
+ */
+function describeSriEmissionError(err) {
+  const code = err?.code || null;
+  const detail = err?.message || 'Error desconocido';
+  const extra = {};
+  if (err?.claveAcceso) extra.claveAcceso = err.claveAcceso;
+  if (err?.xmlFirmado) extra.xmlFirmado = err.xmlFirmado;
+
+  if (VALIDATION_ERROR_CODES.has(code)) {
+    return {
+      status: 400,
+      message: `Los datos del comprobante no son válidos para el SRI: ${detail}`,
+      detail,
+      code,
+      retryable: true,
+      ...extra,
+    };
+  }
+
+  if (code === 'SIGNING') {
+    return {
+      status: 400,
+      message: `No se pudo firmar el comprobante con el certificado configurado: ${detail}`,
+      detail,
+      code,
+      retryable: true,
+      ...extra,
+    };
+  }
+
+  if (code === 'SRI_COMMUNICATION') {
+    return {
+      status: 502,
+      message: 'Error al comunicarse con el SRI. Se puede reintentar.',
+      detail,
+      code,
+      retryable: true,
+      ...extra,
+    };
+  }
+
+  return {
+    status: 502,
+    message: 'No se pudo emitir el comprobante. Se puede reintentar.',
+    detail,
+    code,
+    retryable: true,
+    ...extra,
+  };
+}
+
+// ═══════════════════════════════════════════════════
 // Cliente SRI
 // ═══════════════════════════════════════════════════
 
@@ -376,6 +442,7 @@ module.exports = {
   validateCompanyForSri,
   checkCertificateExpiry,
   isTransientSriError,
+  describeSriEmissionError,
 
   // Constantes
   VALID_AMBIENTES,

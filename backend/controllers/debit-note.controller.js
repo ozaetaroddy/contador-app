@@ -1,6 +1,10 @@
 const mongoose = require('mongoose');
 const Joi = require('joi');
-const { createSriClient, emitirNotaDebito } = require('../services/sri.service');
+const {
+  createSriClient,
+  emitirNotaDebito,
+  describeSriEmissionError,
+} = require('../services/sri.service');
 const { generateDebitNoteRide } = require('../services/debit-note-ride.service');
 const DebitNote = require('../models/DebitNote');
 const Company = require('../models/Company');
@@ -499,22 +503,26 @@ exports.emitToSri = async (req, res, next) => {
       result = await emitirNotaDebito(sriClient, notaData);
     } catch (sriErr) {
       log('error', `[${shortId(dn._id)}] Error técnico al emitir ${dn.number}: ${sriErr.message}`);
+      const info = describeSriEmissionError(sriErr);
       dn.sriStatus = 'error';
       dn.sriMessages = [
         {
-          codigo: 'TECH',
+          codigo: info.code || 'TECH',
           mensaje: sriErr.message,
           tipo: 'error',
         },
       ];
-      if (sriErr.claveAcceso) dn.claveAcceso = sriErr.claveAcceso;
+      if (info.claveAcceso) dn.claveAcceso = info.claveAcceso;
+      if (info.xmlFirmado) dn.xmlFirmado = info.xmlFirmado;
       dn.updatedBy = req.user._id;
       await dn.save().catch((saveErr) => {
         log('error', `No se pudo guardar estado de error de ${dn.number}: ${saveErr.message}`);
       });
-      return res.status(502).json({
-        message: 'Error al comunicarse con el SRI. Se puede reintentar.',
-        detail: sriErr.message,
+      return res.status(info.status).json({
+        message: info.message,
+        detail: info.detail,
+        code: info.code,
+        retryable: info.retryable,
         sriStatus: dn.sriStatus,
       });
     }
