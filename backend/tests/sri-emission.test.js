@@ -39,6 +39,8 @@ const Company = require('../models/Company');
 const Invoice = require('../models/Invoice');
 const Retention = require('../models/Retention');
 const CreditNote = require('../models/CreditNote');
+const Sequence = require('../models/Sequence');
+const MongoSequenceProvider = require('../services/MongoSequenceProvider');
 const { signToken } = require('../middleware/auth.middleware');
 const facturaRoutes = require('../routes/factura.routes');
 const creditNoteRoutes = require('../routes/credit-note.routes');
@@ -127,6 +129,7 @@ describe('Emisión SRI: payloads y manejo de errores', () => {
   let supplier;
   let token;
   let invoice;
+  let retentionInvoice;
   let retention;
   let creditNote;
 
@@ -156,6 +159,17 @@ describe('Emisión SRI: payloads y manejo de errores', () => {
       paymentMethod: 'transfer',
     });
 
+    retentionInvoice = await createSaleInvoice(company._id, contact._id, {
+      number: '001-001-000000020',
+      items: [
+        { description: 'Servicio retenido', quantity: 2, unitPrice: 50, discount: 10, taxRate: 15 },
+      ],
+      paymentMethod: 'transfer',
+      // Autorización del sustento en la factura enlazada (fallback si el
+      // snapshot de la retención no la trae).
+      numeroAutorizacion: '2'.repeat(49),
+    });
+
     retention = await Retention.create({
       company: company._id,
       number: '001-001-000000001',
@@ -168,13 +182,12 @@ describe('Emisión SRI: payloads y manejo de errores', () => {
         email: supplier.email,
         address: supplier.address,
       },
-      invoice: invoice._id,
+      invoice: retentionInvoice._id,
       sustento: {
         codigo: '01',
-        numero: '001-001-000000010',
+        numero: '001-001-000000020',
         fechaEmision: new Date(Date.now() - 24 * 60 * 60 * 1000),
-        numeroAutorizacion: '1'.repeat(49),
-        importeTotal: invoice.total,
+        importeTotal: retentionInvoice.total,
       },
       rentRetentions: [{ codigo: '340', baseImponible: 90, porcentaje: 1, valor: 0.9 }],
       ivaRetentions: [{ codigo: '1', baseImponible: 13.5, porcentaje: 100, valor: 13.5 }],
@@ -388,6 +401,22 @@ describe('Emisión SRI: payloads y manejo de errores', () => {
     assert.strictEqual(check.body.sriMessages[0].tipo, 'error');
   });
 
+  test('MongoSequenceProvider acepta COMPROBANTE_RETENCION y usa el secuencial RETENCION', async () => {
+    const provider = new MongoSequenceProvider(company._id);
+    const first = await provider.next('001', '001', 'COMPROBANTE_RETENCION');
+    const second = await provider.next('001', '001', 'RETENCION');
+    assert.strictEqual(first, '000000001');
+    assert.strictEqual(second, '000000002');
+
+    const seq = await Sequence.findOne({
+      company: company._id,
+      documentType: 'RETENCION',
+      establecimiento: '001',
+      puntoEmision: '001',
+    }).lean();
+    assert.strictEqual(seq.value, 2);
+  });
+
   test('emisión de retención arma docsSustento con impuestos del sustento y retenciones', async () => {
     sriState.error = null;
     sriState.lastPayload = null;
@@ -420,8 +449,8 @@ describe('Emisión SRI: payloads y manejo de errores', () => {
     const doc = payload.docsSustento[0];
     assert.strictEqual(doc.codSustento, '01');
     assert.strictEqual(doc.codDocSustento, '01');
-    assert.strictEqual(doc.numDocSustento, '001-001-000000010');
-    assert.strictEqual(doc.numAutDocSustento, '1'.repeat(49));
+    assert.strictEqual(doc.numDocSustento, '001-001-000000020');
+    assert.strictEqual(doc.numAutDocSustento, '2'.repeat(49));
     assert.strictEqual(doc.pagoLocExt, '01');
     assert.strictEqual(doc.totalSinImpuestos, 90);
     assert.strictEqual(doc.importeTotal, 103.5);

@@ -26,6 +26,19 @@ const VALID_DOCUMENT_TYPES = new Set([
   'COMPROBANTE_INGRESO',
 ]);
 
+// La librería SRI usa los nombres de esquema (p. ej. COMPROBANTE_RETENCION)
+// mientras que Sequence usa nombres internos (RETENCION). Mapeamos ambos.
+const DOCUMENT_TYPE_ALIASES = {
+  COMPROBANTE_RETENCION: 'RETENCION',
+  COMPROBANTE_RETENCIONES: 'RETENCION',
+  RETENCIONES: 'RETENCION',
+};
+
+function normalizeDocumentType(documentType) {
+  const raw = String(documentType || '').trim().toUpperCase();
+  return DOCUMENT_TYPE_ALIASES[raw] || raw;
+}
+
 // ═══════════════════════════════════════════════════
 // Provider
 // ═══════════════════════════════════════════════════
@@ -65,6 +78,7 @@ class MongoSequenceProvider {
    */
   async next(establecimiento, puntoEmision, documentType) {
     // ─── Validaciones ──────────────────────────────
+    documentType = normalizeDocumentType(documentType);
     if (!documentType || !VALID_DOCUMENT_TYPES.has(documentType)) {
       throw new Error(
         `Tipo de documento inválido para secuencial: "${documentType}". ` +
@@ -150,6 +164,7 @@ class MongoSequenceProvider {
    * @returns {Promise<{ current: number, next: number, nextFormatted: string }>}
    */
   async peek(establecimiento, puntoEmision, documentType) {
+    documentType = normalizeDocumentType(documentType);
     if (!documentType || !VALID_DOCUMENT_TYPES.has(documentType)) {
       throw new Error(`Tipo de documento inválido: "${documentType}"`);
     }
@@ -190,6 +205,7 @@ class MongoSequenceProvider {
    * Solo usar en caso de error técnico ANTES de enviar al SRI.
    */
   async rollback(establecimiento, puntoEmision, documentType) {
+    documentType = normalizeDocumentType(documentType);
     if (!documentType || !VALID_DOCUMENT_TYPES.has(documentType)) {
       throw new Error(`Tipo de documento inválido: "${documentType}"`);
     }
@@ -232,6 +248,7 @@ class MongoSequenceProvider {
    * Devuelve el valor actual sin incrementar (o 0 si no existe).
    */
   async getCurrent(establecimiento, puntoEmision, documentType) {
+    documentType = normalizeDocumentType(documentType);
     if (!documentType || !VALID_DOCUMENT_TYPES.has(documentType)) {
       throw new Error(`Tipo de documento inválido: "${documentType}"`);
     }

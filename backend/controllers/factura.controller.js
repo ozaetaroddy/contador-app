@@ -463,6 +463,11 @@ exports.emitirRetencionSRI = async (req, res, next) => {
     const importeTotalSustento = Number(
       sustento.importeTotal || linkedInvoice?.total || retention.totalSustento || 0
     );
+    const numAutDocSustento =
+      sustento.numeroAutorizacion ||
+      linkedInvoice?.numeroAutorizacion ||
+      linkedInvoice?.claveAcceso ||
+      '';
     const totalSinImpuestosSustento = invoiceItems.length > 0
       ? Number(invoiceItems.reduce((s, it) => s + lineBase(it), 0).toFixed(2))
       : Number(
@@ -501,7 +506,7 @@ exports.emitirRetencionSRI = async (req, res, next) => {
           codDocSustento: sustento.codigo || '01',
           numDocSustento: sustento.numero,
           fechaEmisionDocSustento: fechaSustento,
-          numAutDocSustento: sustento.numeroAutorizacion || '',
+          numAutDocSustento,
           pagoLocExt: '01',
           totalSinImpuestos: totalSinImpuestosSustento,
           importeTotal: Number(importeTotalSustento.toFixed(2)),
