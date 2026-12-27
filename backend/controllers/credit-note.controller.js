@@ -4,6 +4,7 @@ const {
   createSriClient,
   emitirNotaCredito,
   describeSriEmissionError,
+  secuencialFromNumber,
 } = require('../services/sri.service');
 const { generateCreditNoteRide } = require('../services/credit-note-ride.service'); // 🔧 MEJORA 6
 const CreditNote = require('../models/CreditNote');
@@ -412,7 +413,9 @@ exports.emitToSri = async (req, res, next) => {
       return res.status(400).json({ message: 'La empresa no tiene certificado configurado' });
     }
 
-    const sriClient = createSriClient(company);
+    const sriClient = createSriClient(company, {
+      secuencial: secuencialFromNumber(cn?.number),
+    });
 
     // Payload SRI
     const notaData = {

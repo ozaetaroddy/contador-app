@@ -4,6 +4,7 @@ const {
   createSriClient,
   emitirNotaDebito,
   describeSriEmissionError,
+  secuencialFromNumber,
 } = require('../services/sri.service');
 const { generateDebitNoteRide } = require('../services/debit-note-ride.service');
 const DebitNote = require('../models/DebitNote');
@@ -456,7 +457,9 @@ exports.emitToSri = async (req, res, next) => {
       return res.status(400).json({ message: 'La empresa no tiene certificado configurado' });
     }
 
-    const sriClient = createSriClient(company);
+    const sriClient = createSriClient(company, {
+      secuencial: secuencialFromNumber(dn?.number),
+    });
 
     const base = Number(
       ((dn.subtotal || 0) - (dn.discountTotal || 0)).toFixed(2)

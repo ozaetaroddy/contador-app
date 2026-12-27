@@ -232,7 +232,57 @@ function describeSriEmissionError(err) {
  * @returns {FacturacionElectronicaEC}
  * @throws {Error} Si faltan datos o el certificado está vencido
  */
-function createSriClient(company) {
+/**
+ * Extrae el secuencial (9 dígitos) del número de comprobante
+ * `EST-PE-000000000` (p. ej. "001-001-000000003" → "000000003").
+ */
+function secuencialFromNumber(number) {
+  const match = String(number || '').trim().match(/^\d{3}-\d{3}-(\d{9})$/);
+  return match ? match[1] : null;
+}
+
+/**
+ * Envuelve el SequenceProvider de Mongo para que la emisión use el
+ * secuencial que ya tiene asignado el documento (su `number`) en lugar de
+ * consumir uno nuevo. Solo si la librería reintenta internamente por
+ * Error 70 se recurre al secuencial siguiente del proveedor base.
+ */
+function createDocumentSequenceProvider(baseProvider, fixedSecuencial) {
+  if (!fixedSecuencial) return baseProvider;
+  let firstCall = true;
+  let usedBase = false;
+  return {
+    async next(establecimiento, puntoEmision, documentType) {
+      if (firstCall) {
+        firstCall = false;
+        log(
+          'info',
+          `Usando secuencial del documento ${fixedSecuencial} para ${documentType}`
+        );
+        return fixedSecuencial;
+      }
+      usedBase = true;
+      return baseProvider.next(establecimiento, puntoEmision, documentType);
+    },
+    async rollback(establecimiento, puntoEmision, documentType) {
+      // El secuencial fijo no se consumió del contador; no hay que devolverlo.
+      if (!usedBase || typeof baseProvider.rollback !== 'function') return;
+      return baseProvider.rollback(establecimiento, puntoEmision, documentType);
+    },
+    async peek(...args) {
+      return typeof baseProvider.peek === 'function'
+        ? baseProvider.peek(...args)
+        : null;
+    },
+    async getCurrent(...args) {
+      return typeof baseProvider.getCurrent === 'function'
+        ? baseProvider.getCurrent(...args)
+        : null;
+    },
+  };
+}
+
+function createSriClient(company, options = {}) {
   // 1. Validaciones
   const errors = validateCompanyForSri(company);
   if (errors.length > 0) {
@@ -274,8 +324,13 @@ function createSriClient(company) {
     );
   }
 
-  // 5. Sequence provider (usa companyId, no userId)
-  const sequenceProvider = new MongoSequenceProvider(company._id);
+  // 5. Sequence provider (usa companyId, no userId). Si el controller ya
+  // asignó un número al documento, la emisión debe usar su secuencial.
+  const baseSequenceProvider = new MongoSequenceProvider(company._id);
+  const sequenceProvider = createDocumentSequenceProvider(
+    baseSequenceProvider,
+    options.secuencial
+  );
 
   // 6. Configurar emisor
   const emisor = {
@@ -432,6 +487,8 @@ async function emitirNotaDebito(sriClient, notaData) {
 module.exports = {
   // Cliente y emisiones (compat con código existente)
   createSriClient,
+  secuencialFromNumber,
+  createDocumentSequenceProvider,
   emitirFactura,
   emitirRetencion,
   emitirNotaCredito,

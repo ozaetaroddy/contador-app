@@ -16,8 +16,12 @@ const sriState = {
   result: null,
   error: null,
   lastPayload: null,
+  lastClientOptions: null,
 };
-sriService.createSriClient = () => ({ mock: true });
+sriService.createSriClient = (company, options) => {
+  sriState.lastClientOptions = options;
+  return { mock: true };
+};
 sriService.emitirFactura = async (client, payload) => {
   sriState.lastPayload = payload;
   if (sriState.error) throw sriState.error;
@@ -107,6 +111,37 @@ describe('describeSriEmissionError', () => {
     assert.strictEqual(mapped[0].identificador, '70');
     assert.strictEqual(mapped[0].tipo, 'error');
     assert.strictEqual(mapped[1].tipo, 'warning');
+  });
+
+  test('extrae el secuencial del número y lo usa una sola vez en el proveedor', async () => {
+    assert.strictEqual(sriService.secuencialFromNumber('001-001-000000003'), '000000003');
+    assert.strictEqual(sriService.secuencialFromNumber('001-001-123'), null);
+    assert.strictEqual(sriService.secuencialFromNumber(undefined), null);
+
+    let baseNext = 0;
+    let baseRollback = 0;
+    const base = {
+      next: async () => {
+        baseNext += 1;
+        return '000000099';
+      },
+      rollback: async () => {
+        baseRollback += 1;
+      },
+    };
+    const provider = sriService.createDocumentSequenceProvider(base, '000000003');
+    assert.strictEqual(await provider.next('001', '001', 'FACTURA'), '000000003');
+    // Rollback tras DEVUELTO con secuencial fijo no toca el contador base.
+    await provider.rollback('001', '001', 'FACTURA');
+    assert.strictEqual(baseRollback, 0);
+    // Reintento interno (Error 70) usa el proveedor base y su rollback.
+    assert.strictEqual(await provider.next('001', '001', 'FACTURA'), '000000099');
+    await provider.rollback('001', '001', 'FACTURA');
+    assert.strictEqual(baseNext, 1);
+    assert.strictEqual(baseRollback, 1);
+
+    // Sin secuencial fijo se devuelve el proveedor original.
+    assert.strictEqual(sriService.createDocumentSequenceProvider(base, null), base);
   });
 
   test('errores desconocidos o sin código caen en 502 genérico', () => {
@@ -248,6 +283,7 @@ describe('Emisión SRI: payloads y manejo de errores', () => {
     assert.strictEqual(status, 200);
     assert.strictEqual(body.estado, 'AUTORIZADO');
     assert.strictEqual(body.sriStatus, 'authorized');
+    assert.strictEqual(sriState.lastClientOptions.secuencial, '000000010');
     assert.strictEqual(sriState.lastPayload.totalDescuento, 10);
     assert.strictEqual(sriState.lastPayload.totalSinImpuestos, 90);
     assert.strictEqual(sriState.lastPayload.importeTotal, 103.5);
@@ -438,6 +474,7 @@ describe('Emisión SRI: payloads y manejo de errores', () => {
     assert.strictEqual(status, 200);
     assert.strictEqual(body.estado, 'AUTORIZADO');
     assert.strictEqual(body.sriStatus, 'authorized');
+    assert.strictEqual(sriState.lastClientOptions.secuencial, '000000001');
 
     const payload = sriState.lastPayload;
     assert.strictEqual(payload.tipoComprobante, undefined);

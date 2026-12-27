@@ -4,6 +4,7 @@ const {
   createSriClient,
   emitirGuiaRemision,
   describeSriEmissionError,
+  secuencialFromNumber,
 } = require('../services/sri.service');
 const { generateRemissionGuideRide } = require('../services/remission-guide-ride.service');
 const RemissionGuide = require('../models/RemissionGuide');
@@ -842,7 +843,9 @@ exports.emitToSri = async (req, res, next) => {
       });
     }
 
-    const sriClient = createSriClient(company);
+    const sriClient = createSriClient(company, {
+      secuencial: secuencialFromNumber(guide?.number),
+    });
 
     const motivoText =
       guide.motivoTraslado === '08'

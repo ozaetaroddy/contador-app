@@ -5,6 +5,7 @@ const {
   emitirFactura,
   emitirRetencion,
   describeSriEmissionError,
+  secuencialFromNumber,
 } = require('../services/sri.service');
 const Company = require('../models/Company');
 const Invoice = require('../models/Invoice');
@@ -243,7 +244,9 @@ exports.emitir = async (req, res, next) => {
       log('info', `[${shortId(invoice._id)}] Enviando factura ${invoice.number} al SRI...`);
     }
 
-    const sriClient = createSriClient(company);
+    const sriClient = createSriClient(company, {
+      secuencial: secuencialFromNumber(invoice?.number),
+    });
 
     let resultado;
     try {
@@ -528,7 +531,9 @@ exports.emitirRetencionSRI = async (req, res, next) => {
     await retention.save();
     log('info', `[${shortId(retention._id)}] Enviando retención ${retention.number} al SRI...`);
 
-    const sriClient = createSriClient(company);
+    const sriClient = createSriClient(company, {
+      secuencial: secuencialFromNumber(retention?.number),
+    });
 
     let result;
     try {
