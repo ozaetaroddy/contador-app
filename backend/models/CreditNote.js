@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { mapSriMessages } = require('../utils/sri-message');
 
 // ─── Constantes SRI ──────────────────────────────────
 const REASONS = {
@@ -375,13 +376,7 @@ creditNoteSchema.methods.markAsAuthorized = function ({ claveAcceso, numeroAutor
  */
 creditNoteSchema.methods.markAsReturned = function (messages = []) {
   this.sriStatus = 'returned';
-  this.sriMessages = messages.map((m) => ({
-    codigo: m.codigo || m.code || null,
-    mensaje: m.mensaje || m.message || String(m),
-    informacionAdicional: m.informacionAdicional || m.info || null,
-    tipo: m.tipo || 'error',
-    identificador: m.identificador || null,
-  }));
+  this.sriMessages = mapSriMessages(messages);
   return this;
 };
 

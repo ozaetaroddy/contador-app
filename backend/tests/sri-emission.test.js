@@ -90,6 +90,23 @@ describe('describeSriEmissionError', () => {
     assert.strictEqual(info.xmlFirmado, '<factura>firmada</factura>');
   });
 
+  test('normaliza mensajes SRI con tipo en mayúsculas y mapea identificador a codigo', () => {
+    const { mapSriMessages, normalizeSriMessageType } = require('../utils/sri-message');
+    assert.strictEqual(normalizeSriMessageType('ERROR'), 'error');
+    assert.strictEqual(normalizeSriMessageType('ADVERTENCIA'), 'warning');
+    assert.strictEqual(normalizeSriMessageType('INFORMACION'), 'info');
+    assert.strictEqual(normalizeSriMessageType(undefined), 'error');
+
+    const mapped = mapSriMessages([
+      { identificador: '70', mensaje: 'ARCHIVO NO CUMPLE', informacionAdicional: '', tipo: 'ERROR' },
+      { identificador: '35', mensaje: 'ADVERTENCIA SRI', informacionAdicional: '', tipo: 'ADVERTENCIA' },
+    ]);
+    assert.strictEqual(mapped[0].codigo, '70');
+    assert.strictEqual(mapped[0].identificador, '70');
+    assert.strictEqual(mapped[0].tipo, 'error');
+    assert.strictEqual(mapped[1].tipo, 'warning');
+  });
+
   test('errores desconocidos o sin código caen en 502 genérico', () => {
     const err = new Error('fallo inesperado');
     const info = describeSriEmissionError(err);
@@ -307,6 +324,68 @@ describe('Emisión SRI: payloads y manejo de errores', () => {
     assert.strictEqual(saved.sriStatus, 'returned');
     assert.strictEqual(saved.claveAcceso, '9'.repeat(49));
     assert.strictEqual(saved.xmlFirmado, '<factura>parcial</factura>');
+  });
+
+  test('factura: respuesta DEVUELTO con mensajes SRI en mayúsculas se guarda correctamente', async () => {
+    const fourthInvoice = await createSaleInvoice(company._id, contact._id, {
+      number: '001-001-000000013',
+      items: [{ description: 'Servicio 4', quantity: 1, unitPrice: 40, discount: 0, taxRate: 15 }],
+    });
+    sriState.error = null;
+    sriState.result = {
+      estado: 'DEVUELTO',
+      claveAcceso: '3'.repeat(49),
+      xmlFirmado: '<factura>firmada</factura>',
+      mensajes: [
+        {
+          identificador: '70',
+          mensaje: 'ARCHIVO NO CUMPLE ESTRUCTURA XML',
+          informacionAdicional: '',
+          tipo: 'ERROR',
+        },
+        {
+          identificador: '35',
+          mensaje: 'ARCHIVO NO CUMPLE CON EL ESQUEMA',
+          informacionAdicional: '',
+          tipo: 'ADVERTENCIA',
+        },
+      ],
+    };
+
+    const { status, body } = await apiRequest(
+      facturaServer.baseUrl,
+      'POST',
+      '/api/facturas/emitir',
+      { token, companyId: company._id, body: { invoiceId: String(fourthInvoice._id) } }
+    );
+
+    assert.strictEqual(status, 200);
+    assert.strictEqual(body.estado, 'DEVUELTO');
+    assert.strictEqual(body.sriStatus, 'returned');
+
+    const saved = await Invoice.findById(fourthInvoice._id).select('+xmlFirmado');
+    assert.strictEqual(saved.sriStatus, 'returned');
+    assert.strictEqual(saved.status, 'returned');
+    assert.strictEqual(saved.claveAcceso, '3'.repeat(49));
+    assert.strictEqual(saved.xmlFirmado, '<factura>firmada</factura>');
+    assert.strictEqual(saved.sriMessages.length, 2);
+    assert.strictEqual(saved.sriMessages[0].tipo, 'error');
+    assert.strictEqual(saved.sriMessages[0].codigo, '70');
+    assert.strictEqual(saved.sriMessages[0].identificador, '70');
+    assert.strictEqual(saved.sriMessages[0].mensaje, 'ARCHIVO NO CUMPLE ESTRUCTURA XML');
+    assert.strictEqual(saved.sriMessages[1].tipo, 'warning');
+    assert.strictEqual(saved.sriMessages[1].codigo, '35');
+
+    const check = await apiRequest(
+      facturaServer.baseUrl,
+      'GET',
+      `/api/facturas/${fourthInvoice._id}/check-sri`,
+      { token, companyId: company._id }
+    );
+    assert.strictEqual(check.status, 200);
+    assert.strictEqual(check.body.hasXml, true);
+    assert.strictEqual(check.body.canRetry, true);
+    assert.strictEqual(check.body.sriMessages[0].tipo, 'error');
   });
 
   test('emisión de retención arma docsSustento con impuestos del sustento y retenciones', async () => {
