@@ -637,7 +637,12 @@ router.get('/', async (req, res, next) => {
     if (from || to) {
       filter.date = {};
       if (from) filter.date.$gte = new Date(from);
-      if (to) filter.date.$lte = new Date(to);
+      if (to) {
+        const rawTo = String(to).trim();
+        const d = new Date(rawTo);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rawTo)) d.setUTCHours(23, 59, 59, 999);
+        filter.date.$lte = d;
+      }
     }
 
     const pageNum = Math.max(1, parseInt(page) || 1);
@@ -909,7 +914,12 @@ router.post(
       // Usar addPayment del modelo si existe
       if (typeof inv.addPayment === 'function') {
         try {
-          inv.addPayment(value.amount, value.method, value.reference, req.user._id);
+          inv.addPayment(value.amount, value.method, value.reference, req.user._id, {
+            date: value.date,
+            notes: value.notes,
+            method: value.method,
+            reference: value.reference,
+          });
         } catch (err) {
           return res.status(400).json({ message: err.message });
         }

@@ -79,6 +79,8 @@ export default function SearchableSelect({
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setOpen(false);
         wrapRef.current?.querySelector('button')?.focus();
       }
@@ -92,12 +94,12 @@ export default function SearchableSelect({
     const onResize = () => updateMenuPosition();
 
     document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll, true);
     };
@@ -152,13 +154,25 @@ export default function SearchableSelect({
         </span>
         <span className="row gap-8" style={{ flexShrink: 0 }}>
           {clearable && selected && (
-            <X
-              size={14}
+            <span
+              role="button"
+              tabIndex={0}
+              aria-label="Limpiar selección"
+              style={{ display: 'inline-flex', alignItems: 'center' }}
               onClick={(e) => {
                 e.stopPropagation();
                 onChange?.('', null);
               }}
-            />
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onChange?.('', null);
+                }
+              }}
+            >
+              <X size={14} />
+            </span>
           )}
           <ChevronDown size={15} className="select-chevron" style={{ opacity: 0.6 }} />
         </span>
@@ -185,6 +199,7 @@ export default function SearchableSelect({
               <input
                 autoFocus
                 className="input input-sm"
+                aria-label="Buscar opciones"
                 placeholder="Buscar…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}

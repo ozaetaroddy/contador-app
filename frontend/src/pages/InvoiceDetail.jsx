@@ -81,7 +81,7 @@ export default function InvoiceDetail({ type = 'sale' }) {
       const { data } = await api.post(`/facturas/${id}/emit`);
       if (data?.estado === 'AUTORIZADO' || data?.sriStatus === 'authorized') {
         toast.success(`Factura autorizada por el SRI. Autorización: ${data.numeroAutorizacion || '—'}`);
-      } else if (data?.estado === 'DEVUELTA' || data?.sriStatus === 'returned') {
+      } else if (['DEVUELTO', 'DEVUELTA'].includes(data?.estado) || data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió la factura. Revisa los mensajes de error.');
       } else {
         toast.info(`Factura enviada al SRI. Estado: ${sriStatus(data?.sriStatus || 'sent').label}`);
@@ -270,6 +270,11 @@ export default function InvoiceDetail({ type = 'sale' }) {
         {invoice.rentRetention > 0 && <Badge tone="info">{`Retención renta: ${money(invoice.rentRetention)}`}</Badge>}
         {invoice.ivaRetention > 0 && <Badge tone="info">{`Retención IVA: ${money(invoice.ivaRetention)}`}</Badge>}
         {invoice.accountingEntry && <Badge tone="success">Asiento contable generado</Badge>}
+        {!isPurchase && (invoice.contact?.email || buyer.email) ? (
+          invoice.emailSentAt
+            ? <Badge tone="success">{`Correo de agradecimiento enviado: ${formatDateTime(invoice.emailSentAt)}`}</Badge>
+            : <Badge tone="neutral">Correo de agradecimiento pendiente de envío</Badge>
+        ) : null}
       </div>
 
       <div className="dashboard-grid">
@@ -377,6 +382,7 @@ export default function InvoiceDetail({ type = 'sale' }) {
                     { label: 'Enviada al SRI', value: formatDateTime(invoice.sentToSRIAt) },
                     { label: 'Autorizada el', value: formatDateTime(invoice.authorizedAt) },
                     { label: 'Última consulta', value: formatDateTime(invoice.sriLastCheckedAt) },
+                    { label: 'Correo de agradecimiento', value: invoice.emailSentAt ? formatDateTime(invoice.emailSentAt) : 'No enviado' },
                   ]}
                 />
                 {invoice.sriMessages?.length > 0 && (

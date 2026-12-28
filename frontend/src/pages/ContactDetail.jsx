@@ -494,7 +494,11 @@ export default function ContactDetail() {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         contact={contact}
-        onSaved={async () => { await load(); }}
+        onSaved={async () => {
+          await load();
+          if (tab === 'facturas') await loadInvoices();
+          if (tab === 'estado') await loadStatement();
+        }}
       />
 
       <ConfirmModal

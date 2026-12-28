@@ -53,7 +53,7 @@ export default function RemissionGuideDetail() {
       const { data } = await api.post(`/remission-guides/${id}/emit`);
       if (data?.estado === 'AUTORIZADO' || data?.sriStatus === 'authorized') {
         toast.success('Guía de remisión autorizada por el SRI.');
-      } else if (data?.estado === 'DEVUELTA' || data?.sriStatus === 'returned') {
+      } else if (['DEVUELTO', 'DEVUELTA'].includes(data?.estado) || data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió la guía. Revisa los mensajes.');
       } else {
         toast.info(`Guía enviada al SRI. Estado: ${sriStatus(data?.sriStatus || 'sent').label}`);

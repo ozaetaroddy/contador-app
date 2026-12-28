@@ -403,8 +403,14 @@ export function Pagination({ page = 1, pages = 1, total = 0, limit = 20, onChang
   );
 }
 
+// Pila compartida de modales abiertos: solo el superior responde a Escape y
+// el bloqueo de scroll se restaura cuando se cierra el último.
+const modalStack = [];
+let savedBodyOverflow = '';
+
 export function Modal({ open, onClose, title, subtitle, children, footer, size = 'md', closeOnBackdrop = true }) {
   const titleId = useId();
+  const modalId = useId();
   const [rendered, setRendered] = useState(open);
   const closeTimer = useRef(null);
   // Conserva el último contenido visible para que la animación de salida no
@@ -427,17 +433,26 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
 
   useEffect(() => {
     if (!open) return undefined;
+    modalStack.push(modalId);
+    if (modalStack.length === 1) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (modalStack[modalStack.length - 1] !== modalId) return;
+      onClose?.();
     };
     document.addEventListener('keydown', onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = previous;
+      const idx = modalStack.lastIndexOf(modalId);
+      if (idx >= 0) modalStack.splice(idx, 1);
+      if (modalStack.length === 0) {
+        document.body.style.overflow = savedBodyOverflow;
+      }
     };
-  }, [open, onClose]);
+  }, [open, onClose, modalId]);
 
   if (!open && !rendered) return null;
   const closing = !open;
@@ -464,6 +479,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
           </div>
         )}
         <div className="modal-body">{view.children}</div>
+
         {view.footer && <div className="modal-footer">{view.footer}</div>}
       </div>
     </div>,
@@ -512,7 +528,12 @@ export function StatCard({ label, value, icon: Icon, tone = 'blue', meta, onClic
       style={onClick ? { cursor: 'pointer' } : undefined}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
-      onKeyDown={onClick ? (e) => (e.key === 'Enter' || e.key === ' ') && onClick() : undefined}
+      onKeyDown={onClick ? (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onClick();
+        }
+      } : undefined}
     >
       <div className="stat-top">
         <span className="stat-label">{label}</span>

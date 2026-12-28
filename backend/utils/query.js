@@ -5,6 +5,18 @@
  * Valida `from`/`to` y devuelve el rango de fechas para filtrar por `date`.
  * Acepta fechas ISO 8601 válidas. Devuelve `{ range }` o `{ error }`.
  */
+// Si la fecha viene como YYYY-MM-DD (sin hora), devuelve el final del día UTC
+// para que el filtro $lte incluya todos los registros de esa fecha.
+const normalizeEndDate = (value) => {
+  const raw = String(value ?? '').trim();
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return d;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    d.setUTCHours(23, 59, 59, 999);
+  }
+  return d;
+};
+
 const parseDateRange = (from, to) => {
   const range = {};
 
@@ -17,10 +29,11 @@ const parseDateRange = (from, to) => {
   }
 
   if (to) {
-    const d = new Date(to);
+    const d = normalizeEndDate(to);
     if (Number.isNaN(d.getTime())) {
       return { error: 'Fecha "to" inválida' };
     }
+    // Si solo se envió la fecha (YYYY-MM-DD), incluir todo el día.
     range.$lte = d;
   }
 
@@ -31,4 +44,4 @@ const parseDateRange = (from, to) => {
   return { range };
 };
 
-module.exports = { parseDateRange };
+module.exports = { parseDateRange, normalizeEndDate };

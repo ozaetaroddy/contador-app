@@ -42,6 +42,21 @@ function StockModal({ open, onClose, product, canWrite, onChanged }) {
   const [movLoading, setMovLoading] = useState(false);
   const [lotsData, setLotsData] = useState(null);
   const [lotsLoading, setLotsLoading] = useState(false);
+  const [freshProduct, setFreshProduct] = useState(product);
+
+  useEffect(() => {
+    setFreshProduct(product);
+  }, [product]);
+
+  const refreshProduct = useCallback(async () => {
+    if (!product?._id) return;
+    try {
+      const { data } = await api.get(`/products/${product._id}`);
+      if (data?._id) setFreshProduct(data);
+    } catch {
+      /* si falla, mantenemos el snapshot actual */
+    }
+  }, [product?._id]);
 
   const loadMovements = useCallback(async () => {
     if (!product?._id) return;
@@ -96,7 +111,7 @@ function StockModal({ open, onClose, product, canWrite, onChanged }) {
       });
       toast.success('Ajuste de stock registrado.');
       setAdjust({ quantity: '', reason: '', warehouse: '' });
-      await loadMovements();
+      await Promise.all([loadMovements(), loadLots(), refreshProduct()]);
       onChanged?.();
     } catch (err) {
       setError(errorMessage(err));
@@ -131,7 +146,7 @@ function StockModal({ open, onClose, product, canWrite, onChanged }) {
       });
       toast.success('Transferencia registrada.');
       setTransfer({ fromWarehouse: '', toWarehouse: '', quantity: '', reason: '' });
-      await loadMovements();
+      await Promise.all([loadMovements(), loadLots(), refreshProduct()]);
       onChanged?.();
     } catch (err) {
       setError(errorMessage(err));
@@ -141,13 +156,14 @@ function StockModal({ open, onClose, product, canWrite, onChanged }) {
   };
 
   if (!product) return null;
+  const viewProduct = freshProduct || product;
 
   return (
     <Modal
       open={open}
       onClose={busy ? undefined : onClose}
-      title={`Inventario · ${product.name}`}
-      subtitle={`Código ${product.code} · Stock actual ${fmtNumber(product.stock || 0, 4)} ${product.unit || ''}`}
+      title={`Inventario · ${viewProduct.name}`}
+      subtitle={`Código ${viewProduct.code} · Stock actual ${fmtNumber(viewProduct.stock || 0, 4)} ${viewProduct.unit || ''}`}
       size="lg"
       footer={<Button variant="secondary" onClick={onClose} disabled={Boolean(busy)}>Cerrar</Button>}
     >

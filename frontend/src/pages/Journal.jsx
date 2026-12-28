@@ -532,6 +532,10 @@ function LedgerModal({ account, from, to, onClose }) {
   const [page, setPage] = useState(1);
 
   useEffect(() => {
+    setPage(1);
+  }, [account?._id]);
+
+  useEffect(() => {
     if (!account?._id) return undefined;
     let alive = true;
     setLoading(true);

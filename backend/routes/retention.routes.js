@@ -12,6 +12,7 @@ const Retention = require('../models/Retention');
 const Sequence = require('../models/Sequence');
 const Contact = require('../models/Contact');
 const Invoice = require('../models/Invoice');
+const { normalizeEndDate } = require('../utils/query');
 
 // ─── Logger ──────────────────────────────────────────
 const log = (level, msg) => {
@@ -309,7 +310,7 @@ router.get('/', async (req, res, next) => {
     if (from || to) {
       filter.date = {};
       if (from) filter.date.$gte = new Date(from);
-      if (to) filter.date.$lte = new Date(to);
+      if (to) filter.date.$lte = normalizeEndDate(to);
     }
 
     const [data, total] = await Promise.all([

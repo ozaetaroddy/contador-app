@@ -103,13 +103,18 @@ export default function Invoices({ type = 'sale' }) {
 
   const exportExcel = async () => {
     setExporting(true);
-    const res = await downloadFile('/reports/invoices/excel', {
-      params: { type, from: filters.from, to: filters.to },
-      fallbackName: `facturas-${type}.xlsx`,
-    });
-    setExporting(false);
-    if (res.error) toast.error(errorMessage(res.error));
-    else toast.success('Archivo Excel descargado.');
+    try {
+      const res = await downloadFile('/reports/invoices/excel', {
+        params: { type, from: filters.from, to: filters.to },
+        fallbackName: `facturas-${type}.xlsx`,
+      });
+      if (res.error) toast.error(errorMessage(res.error));
+      else toast.success('Archivo Excel descargado.');
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setExporting(false);
+    }
   };
 
   const base = isPurchase ? '/compras' : '/facturas';

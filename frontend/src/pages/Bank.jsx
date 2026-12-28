@@ -422,11 +422,23 @@ function MatchModal({ movement, onClose, onDone }) {
     setInvoiceId('');
     setAmount('');
     setError('');
+    const loadAllInvoices = async () => {
+      const all = [];
+      let page = 1;
+      let pages = 1;
+      do {
+        const { data } = await api.get('/invoices', {
+          params: { type: targetType, sriStatus: 'authorized', page, limit: 100 },
+        });
+        all.push(...(data?.data || []));
+        pages = Number(data?.pages || 1);
+        page += 1;
+      } while (page <= pages && page <= 20);
+      return all;
+    };
     Promise.all([
       api.post(`/bank/${movement._id}/suggest`).then(({ data }) => data?.suggestions || []).catch(() => []),
-      api.get('/invoices', { params: { type: targetType, page: 1, limit: 100 } })
-        .then(({ data }) => data?.data || [])
-        .catch(() => []),
+      loadAllInvoices().catch(() => []),
     ]).then(([sugg, invs]) => {
       if (!alive) return;
       setSuggestions(Array.isArray(sugg) ? sugg : []);
@@ -466,6 +478,7 @@ function MatchModal({ movement, onClose, onDone }) {
           pending: Number(s.pendingAmount || 0),
           contactName: '—',
           status: s.status,
+          sriStatus: s.sriStatus,
         });
       }
     });
@@ -474,7 +487,7 @@ function MatchModal({ movement, onClose, onDone }) {
 
   const options = useMemo(() => {
     const ids = Array.from(infoById.values())
-      .filter((i) => i.pending > 0.01)
+      .filter((i) => i.pending > 0.01 && (!i.sriStatus || i.sriStatus === 'authorized'))
       .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
     return ids.map((i) => ({
       value: String(i._id),
@@ -707,6 +720,7 @@ export default function Bank() {
 
   const [summary, setSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState('');
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -725,16 +739,19 @@ export default function Bank() {
     if (!activeCompany?._id) return;
     if (filters.from && filters.to && filters.from > filters.to) {
       setSummary(null);
+      setSummaryError('');
       return;
     }
     setSummaryLoading(true);
+    setSummaryError('');
     try {
       const { data } = await api.get('/bank/summary', {
         params: cleanParams({ from: filters.from, to: filters.to }),
       });
       setSummary(data);
-    } catch {
+    } catch (err) {
       setSummary(null);
+      setSummaryError(errorMessage(err));
     } finally {
       setSummaryLoading(false);
     }
@@ -975,6 +992,17 @@ export default function Bank() {
           </div>
         </CardBody>
       </Card>
+
+      {summaryError && (
+        <Alert
+          tone="warning"
+          title="No se pudieron cargar los totales de conciliación"
+          style={{ marginBottom: 14 }}
+          action={<Button variant="secondary" size="sm" onClick={loadSummary} loading={summaryLoading}>Reintentar</Button>}
+        >
+          {summaryError}
+        </Alert>
+      )}
 
       <div className="stat-grid" style={{ marginBottom: 16 }}>
         <StatCard

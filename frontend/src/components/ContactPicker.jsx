@@ -39,6 +39,7 @@ export default function ContactPicker({
   const [formError, setFormError] = useState('');
   const autoTimerRef = useRef(null);
   const lastLookupRef = useRef('');
+  const lookupSeqRef = useRef(0);
   const [form, setForm] = useState({
     name: '', type: 'client', taxType: '04', taxId: '', tradeName: '', address: '',
     email: '', phone: '', isRimpe: false, rimpeType: 'ninguno',
@@ -64,13 +65,37 @@ export default function ContactPicker({
     load();
   }, [load, reloadKey]);
 
-  useEffect(() => () => clearTimeout(autoTimerRef.current), []);
+  useEffect(() => () => {
+    clearTimeout(autoTimerRef.current);
+    lookupSeqRef.current += 1;
+  }, []);
   useEffect(() => {
     if (!quickOpen) {
       clearTimeout(autoTimerRef.current);
       lastLookupRef.current = '';
+      lookupSeqRef.current += 1;
+      setSriLoading(false);
     }
   }, [quickOpen]);
+
+  // Si el contacto seleccionado no está en el primer lote de opciones
+  // (inactivo o fuera del límite), cargarlo por ID para mostrar su nombre.
+  useEffect(() => {
+    if (!value || loading) return undefined;
+    if (contacts.some((c) => String(c._id) === String(value))) return undefined;
+    let alive = true;
+    api.get(`/contacts/${value}`)
+      .then(({ data }) => {
+        if (!alive || !data?._id) return;
+        setContacts((prev) =>
+          prev.some((c) => String(c._id) === String(data._id))
+            ? prev
+            : [...prev, data].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+        );
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [value, loading, contacts]);
 
   const options = useMemo(
     () =>
@@ -86,6 +111,8 @@ export default function ContactPicker({
   const openQuick = () => {
     clearTimeout(autoTimerRef.current);
     lastLookupRef.current = '';
+    lookupSeqRef.current += 1;
+    setSriLoading(false);
     setForm({
       name: '',
       type: role === 'supplier' ? 'supplier' : role === 'client' ? 'client' : 'client',
@@ -109,11 +136,13 @@ export default function ContactPicker({
 
   const lookupSriIdentification = async (rawId = form.taxId, { auto = false } = {}) => {
     clearTimeout(autoTimerRef.current);
+    const reqId = ++lookupSeqRef.current;
     const digits = onlyDigits(rawId);
     if (digits.length !== 10 && digits.length !== 13) {
       const msg = 'Ingresa una cédula de 10 dígitos o un RUC de 13 dígitos para consultar el SRI.';
       setSriError(msg);
       setSriManual(false);
+      setSriLoading(false);
       if (!auto) toast.error(msg);
       return;
     }
@@ -123,6 +152,7 @@ export default function ContactPicker({
     setSriManual(false);
     try {
       const { data } = await api.get(`/sri/identificacion/${digits}`);
+      if (lookupSeqRef.current !== reqId) return;
       const tipo = data.tipoIdentificacion || (digits.length === 10 ? '05' : '04');
       const identificacion =
         data.identificacion ||
@@ -143,6 +173,7 @@ export default function ContactPicker({
       }));
       toast.success(`Datos de "${data.razonSocial}" cargados desde el SRI.`);
     } catch (err) {
+      if (lookupSeqRef.current !== reqId) return;
       const msg = errorMessage(err);
       const manual = allowsManualSriFallback(err);
       setSriError(msg);
@@ -155,7 +186,7 @@ export default function ContactPicker({
       });
       if (!auto) toast.error(manual ? `${msg} Puedes registrarlo manualmente.` : msg);
     } finally {
-      setSriLoading(false);
+      if (lookupSeqRef.current === reqId) setSriLoading(false);
     }
   };
 
@@ -163,6 +194,8 @@ export default function ContactPicker({
     const digits = onlyDigits(value).slice(0, 13);
     clearTimeout(autoTimerRef.current);
     lastLookupRef.current = '';
+    lookupSeqRef.current += 1;
+    setSriLoading(false);
     setForm((p) => ({
       ...p,
       taxId: digits,
@@ -194,9 +227,10 @@ export default function ContactPicker({
     try {
       const taxDigits = onlyDigits(form.taxId);
       const effectiveTaxType = inferTaxTypeByLength(taxDigits, form.taxType);
+      const lockedType = role === 'supplier' ? 'supplier' : role === 'client' ? 'client' : form.type;
       const payload = {
         name: form.name.trim(),
-        type: form.type,
+        type: lockedType,
         taxType: effectiveTaxType,
         taxId: effectiveTaxType === '07' ? '9999999999999' : taxDigits,
         tradeName: (form.tradeName || '').trim(),
@@ -272,8 +306,12 @@ export default function ContactPicker({
             <Input value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} maxLength={200} />
           </Field>
           <div className="form-grid mt-8">
-            <Field label="Tipo de contacto" hint="Cliente para ventas, proveedor para compras. «Ambos» sirve para los dos.">
-              <Select value={form.type} onChange={(e) => setForm((p) => ({ ...p, type: e.target.value }))}>
+            <Field label="Tipo de contacto" hint={role === 'client' || role === 'supplier' ? 'Definido por el tipo de selector actual.' : 'Cliente para ventas, proveedor para compras. «Ambos» sirve para los dos.'}>
+              <Select
+                value={role === 'supplier' ? 'supplier' : role === 'client' ? 'client' : form.type}
+                disabled={role === 'client' || role === 'supplier'}
+                onChange={(e) => setForm((p) => ({ ...p, type: e.target.value }))}
+              >
                 {CONTACT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
               </Select>
             </Field>
@@ -283,6 +321,8 @@ export default function ContactPicker({
                 onChange={(e) => {
                   clearTimeout(autoTimerRef.current);
                   lastLookupRef.current = '';
+                  lookupSeqRef.current += 1;
+                  setSriLoading(false);
                   setForm((p) => ({ ...p, taxType: e.target.value }));
                   setSriInfo(null);
                   setSriError('');

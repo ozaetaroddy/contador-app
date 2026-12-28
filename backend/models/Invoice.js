@@ -360,8 +360,9 @@ invoiceSchema.pre('save', function (next) {
   }
 
   // 2. Sincronizar status con paidAmount y dueDate
-  //    Solo si el status no es uno "terminal" (cancelled, returned)
-  const terminalStatuses = ['cancelled', 'returned'];
+  //    Solo 'cancelled' es terminal: una factura devuelta puede reintentarse
+  //    y, si luego se autoriza, debe recuperar su estado de cobro real.
+  const terminalStatuses = ['cancelled'];
   if (!terminalStatuses.includes(this.status)) {
     if (this.total > 0) {
       if (this.paidAmount >= this.total - 0.01) {
@@ -389,10 +390,22 @@ invoiceSchema.pre('save', function (next) {
     if (this.sriStatus === 'sent' && !this.sentToSRIAt) {
       this.sentToSRIAt = new Date();
     }
-    if (this.sriStatus === 'authorized' && !this.authorizedAt) {
-      this.authorizedAt = new Date();
-      // Al autorizar, la factura pasa a "sent" (o el que corresponda)
-      if (this.status === 'draft') this.status = 'sent';
+    if (this.sriStatus === 'authorized') {
+      if (!this.authorizedAt) this.authorizedAt = new Date();
+      // Al autorizar (incluido un reintento de una factura devuelta),
+      // derivar el estado de cobro correcto.
+      if (this.total > 0 && this.paidAmount >= this.total - 0.01) {
+        this.status = 'paid';
+      } else if (this.paidAmount > 0) {
+        this.status = 'partial';
+      } else if (this.dueDate && new Date(this.dueDate) < new Date()) {
+        this.status = 'overdue';
+      } else if (['draft', 'returned', 'error'].includes(this.status)) {
+        this.status = 'sent';
+      }
+    }
+    if (this.sriStatus === 'sent' && ['draft', 'returned', 'error'].includes(this.status)) {
+      this.status = 'sent';
     }
     if (this.sriStatus === 'returned') {
       this.status = 'returned';
@@ -449,6 +462,12 @@ invoiceSchema.methods.canBeCancelled = function () {
   if (this.sriStatus === 'authorized') {
     return { canCancel: false, reason: 'Debe emitir una nota de crédito para anularla' };
   }
+  if (this.sriStatus === 'sent' || this.sriStatus === 'pending') {
+    return {
+      canCancel: false,
+      reason: 'La factura está siendo enviada o procesada por el SRI. Espera la respuesta antes de cancelarla.',
+    };
+  }
   return { canCancel: true, reason: null };
 };
 
@@ -497,7 +516,7 @@ invoiceSchema.methods.addPayment = function (
  */
 invoiceSchema.methods.markAsAuthorized = function ({ claveAcceso, numeroAutorizacion, xmlFirmado }) {
   this.sriStatus = 'authorized';
-  this.status = this.status === 'draft' ? 'sent' : this.status;
+  if (['draft', 'returned', 'error'].includes(this.status)) this.status = 'sent';
   this.claveAcceso = claveAcceso;
   this.numeroAutorizacion = numeroAutorizacion;
   if (xmlFirmado) this.xmlFirmado = xmlFirmado;

@@ -138,6 +138,9 @@ const validateDateRange = (req, res) => {
     });
     return null;
   }
+  if (value.to instanceof Date && /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || '').trim())) {
+    value.to.setUTCHours(23, 59, 59, 999);
+  }
   return value;
 };
 
@@ -400,29 +403,32 @@ router.get('/form-104', async (req, res, next) => {
     ]);
 
     const sum = (arr, fn) => arr.reduce((s, x) => s + (fn(x) || 0), 0);
+    const baseImponible = (i) => (i.subtotal || 0) - (i.discountTotal || 0);
     const ivaGenerado = sum(sales, (i) => i.taxTotal);
     const ivaCredito = sum(purchases, (i) => i.taxTotal);
     const diferencia = ivaGenerado - ivaCredito;
+    const ventasBase = Number(sum(sales, baseImponible).toFixed(2));
+    const comprasBase = Number(sum(purchases, baseImponible).toFixed(2));
 
     setCache(res, 300);
     res.json({
       periodo: `${v.year}-${String(v.month).padStart(2, '0')}`,
       ventas: {
         count: sales.length,
-        base: Number(sum(sales, (i) => i.subtotal).toFixed(2)),
+        base: ventasBase,
         iva: Number(ivaGenerado.toFixed(2)),
         total: Number(sum(sales, (i) => i.total).toFixed(2)),
       },
       compras: {
         count: purchases.length,
-        base: Number(sum(purchases, (i) => i.subtotal).toFixed(2)),
+        base: comprasBase,
         iva: Number(ivaCredito.toFixed(2)),
         total: Number(sum(purchases, (i) => i.total).toFixed(2)),
       },
       // Compatibilidad con frontend actual
-      ventasBase: Number(sum(sales, (i) => i.subtotal).toFixed(2)),
+      ventasBase,
       ivaGenerado: Number(ivaGenerado.toFixed(2)),
-      comprasBase: Number(sum(purchases, (i) => i.subtotal).toFixed(2)),
+      comprasBase,
       ivaCredito: Number(ivaCredito.toFixed(2)),
       diferencia: Number(diferencia.toFixed(2)),
       aPagar: diferencia > 0 ? Number(diferencia.toFixed(2)) : 0,
@@ -798,6 +804,7 @@ router.get('/aging-report', async (req, res, next) => {
       type,
       deletedAt: null,
       status: { $nin: ['paid', 'cancelled'] },
+      sriStatus: 'authorized',
     };
 
     const invoices = await Invoice.find(filter)
@@ -1048,6 +1055,7 @@ router.get('/:type/pdf', async (req, res, next) => {
         Invoice.find(invoiceFilter(req.company._id, { type: 'purchase', from, to })).lean(),
       ]);
       const sum = (arr, fn) => arr.reduce((s, x) => s + (fn(x) || 0), 0);
+      const baseImponible = (i) => (i.subtotal || 0) - (i.discountTotal || 0);
       const ivaGen = sum(sales, (i) => i.taxTotal);
       const ivaCred = sum(purchases, (i) => i.taxTotal);
 
@@ -1055,9 +1063,9 @@ router.get('/:type/pdf', async (req, res, next) => {
       sections = [{
         title: 'Resumen',
         lines: [
-          { type: 'row', left: 'Ventas (base)', right: `$${sum(sales, (i) => i.subtotal).toFixed(2)}` },
+          { type: 'row', left: 'Ventas (base)', right: `$${sum(sales, baseImponible).toFixed(2)}` },
           { type: 'row', left: 'IVA generado', right: `$${ivaGen.toFixed(2)}` },
-          { type: 'row', left: 'Compras (base)', right: `$${sum(purchases, (i) => i.subtotal).toFixed(2)}` },
+          { type: 'row', left: 'Compras (base)', right: `$${sum(purchases, baseImponible).toFixed(2)}` },
           { type: 'row', left: 'IVA crédito', right: `$${ivaCred.toFixed(2)}` },
           { type: 'separator' },
           { type: 'row', left: 'Saldo', right: `$${(ivaGen - ivaCred).toFixed(2)}` },

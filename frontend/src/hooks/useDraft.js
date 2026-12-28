@@ -59,6 +59,14 @@ export function removeDraft(key) {
  * @param {unknown} payload - Datos serializables del formulario.
  * @param {{ enabled?: boolean, debounce?: number }} [options]
  */
+const serializePayload = (value) => {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return '';
+  }
+};
+
 export function useDraft(key, payload, { enabled = true, debounce = 500 } = {}) {
   const active = Boolean(enabled && key);
   const [initial] = useState(() => (active ? loadDraft(key) : null));
@@ -67,21 +75,49 @@ export function useDraft(key, payload, { enabled = true, debounce = 500 } = {}) 
 
   const latestRef = useRef(payload);
   latestRef.current = payload;
+  // Línea base para no guardar un "borrador" cuando el formulario no se ha editado.
+  const baselineRef = useRef(serializePayload(payload));
+  const hadDraftRef = useRef(Boolean(initial?.data));
+  const initialDataRef = useRef(initial?.data);
+  const wroteRef = useRef(false);
   const timerRef = useRef(null);
   const suppressRef = useRef(false);
   const stoppedRef = useRef(false);
+
+  const persistLatest = () => {
+    if (stoppedRef.current || suppressRef.current || latestRef.current === undefined) return;
+    const serialized = serializePayload(latestRef.current);
+    if (serialized === baselineRef.current) {
+      if (!wroteRef.current) return;
+      wroteRef.current = false;
+      // Si el formulario venía con un borrador restaurado, al volver a sus
+      // valores originales conservamos ese borrador; si era un formulario
+      // nuevo, lo eliminamos para no dejar un borrador "vacío".
+      if (hadDraftRef.current && initialDataRef.current !== undefined) {
+        saveDraftNow(key, initialDataRef.current);
+      } else {
+        removeDraft(key);
+      }
+      return;
+    }
+    if (saveDraftNow(key, latestRef.current)) wroteRef.current = true;
+  };
 
   useEffect(() => {
     if (!active) return undefined;
     if (stoppedRef.current) return undefined;
     if (suppressRef.current) {
       suppressRef.current = false;
+      // Tras descartar, el formulario se reinicia a sus valores base: tomamos
+      // ese nuevo estado como línea base para no volver a guardarlo.
+      baselineRef.current = serializePayload(payload);
+      wroteRef.current = false;
       return undefined;
     }
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      if (!stoppedRef.current) saveDraftNow(key, latestRef.current);
+      persistLatest();
     }, debounce);
     return () => {
       if (timerRef.current) {
@@ -89,20 +125,21 @@ export function useDraft(key, payload, { enabled = true, debounce = 500 } = {}) 
         timerRef.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, key, debounce, payload]);
 
-  // Al desmontar (cambiar de página/componente) se guarda el último estado.
+  // Al desmontar (cambiar de página/componente) se guarda el último estado
+  // solo si realmente difiere de los valores iniciales.
   useEffect(() => {
     if (!active) return undefined;
     return () => {
-      if (!stoppedRef.current && !suppressRef.current && latestRef.current !== undefined) {
-        if (timerRef.current) {
-          clearTimeout(timerRef.current);
-          timerRef.current = null;
-        }
-        saveDraftNow(key, latestRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
+      persistLatest();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, key]);
 
   // Descartar: elimina el borrador guardado y evita reescribirlo en el reset.
@@ -112,6 +149,9 @@ export function useDraft(key, payload, { enabled = true, debounce = 500 } = {}) 
       timerRef.current = null;
     }
     suppressRef.current = true;
+    wroteRef.current = false;
+    hadDraftRef.current = false;
+    initialDataRef.current = undefined;
     removeDraft(key);
     setRestored(false);
   }, [key]);
@@ -124,6 +164,9 @@ export function useDraft(key, payload, { enabled = true, debounce = 500 } = {}) 
     }
     stoppedRef.current = true;
     suppressRef.current = false;
+    wroteRef.current = false;
+    hadDraftRef.current = false;
+    initialDataRef.current = undefined;
     removeDraft(key);
     setRestored(false);
   }, [key]);
@@ -132,6 +175,8 @@ export function useDraft(key, payload, { enabled = true, debounce = 500 } = {}) 
   const revive = useCallback(() => {
     stoppedRef.current = false;
     suppressRef.current = false;
+    baselineRef.current = serializePayload(latestRef.current);
+    wroteRef.current = false;
   }, []);
 
   return {

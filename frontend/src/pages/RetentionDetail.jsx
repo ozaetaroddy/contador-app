@@ -53,7 +53,7 @@ export default function RetentionDetail() {
       const { data } = await api.post(`/facturas/retencion/${id}`);
       if (data?.estado === 'AUTORIZADO' || data?.sriStatus === 'authorized') {
         toast.success('Retención autorizada por el SRI.');
-      } else if (data?.estado === 'DEVUELTA' || data?.sriStatus === 'returned') {
+      } else if (['DEVUELTO', 'DEVUELTA'].includes(data?.estado) || data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió la retención. Revisa los mensajes.');
       } else {
         toast.info(`Retención enviada al SRI. Estado: ${sriStatus(data?.sriStatus || 'sent').label}`);

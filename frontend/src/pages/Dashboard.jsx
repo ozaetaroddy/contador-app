@@ -79,37 +79,46 @@ export default function Dashboard() {
   const range = useMemo(() => periodRange(period), [period]);
 
   const load = useCallback(async (silent = false) => {
-    if (!activeCompany?._id) return;
+    if (!activeCompany?._id) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     if (silent) setRefreshing(true);
     else setLoading(true);
     setError('');
-    const params = cleanParams({ from: range.from, to: range.to });
-    const results = await Promise.allSettled([
-      api.get('/dashboard/kpis', { params }),
-      api.get('/dashboard/monthly', { params: { months: 6 } }),
-      api.get('/dashboard/top-products', { params: { ...params, limit: 5 } }),
-      api.get('/dashboard/recent-invoices', { params: { limit: 6 } }),
-      api.get('/dashboard/upcoming-payments', { params: { days: 30, limit: 5 } }),
-      api.get('/dashboard/alerts'),
-      api.get('/dashboard/activity', { params: { limit: 8 } }),
-    ]);
-    const pick = (i, fallback) => (results[i].status === 'fulfilled' ? results[i].value.data : fallback);
-    const kpis = pick(0, null);
-    const failedCore = results[0].status === 'rejected';
-    if (failedCore) {
-      setError(errorMessage(results[0].reason));
+    try {
+      const params = cleanParams({ from: range.from, to: range.to });
+      const results = await Promise.allSettled([
+        api.get('/dashboard/kpis', { params }),
+        api.get('/dashboard/monthly', { params: { months: 6 } }),
+        api.get('/dashboard/top-products', { params: { ...params, limit: 5 } }),
+        api.get('/dashboard/recent-invoices', { params: { limit: 6 } }),
+        api.get('/dashboard/upcoming-payments', { params: { days: 30, limit: 5 } }),
+        api.get('/dashboard/alerts'),
+        api.get('/dashboard/activity', { params: { limit: 8 } }),
+      ]);
+      const pick = (i, fallback) => (results[i].status === 'fulfilled' ? results[i].value.data : fallback);
+      const kpis = pick(0, null);
+      const failed = results
+        .map((r, i) => (r.status === 'rejected' ? { i, reason: r.reason } : null))
+        .filter(Boolean);
+      if (failed.length > 0) {
+        setError(errorMessage(failed[0].reason));
+      }
+      setData({
+        kpis,
+        monthly: pick(1, []) || [],
+        topProducts: pick(2, []) || [],
+        recent: pick(3, []) || [],
+        upcoming: pick(4, { invoices: [], totals: { pending: 0, count: 0 } }) || { invoices: [], totals: { pending: 0, count: 0 } },
+        alerts: pick(5, { lowStock: [], overdueInvoices: [], counts: {} }) || { lowStock: [], overdueInvoices: [], counts: {} },
+        activity: pick(6, { activity: [] })?.activity || [],
+      });
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
-    setData({
-      kpis,
-      monthly: pick(1, []) || [],
-      topProducts: pick(2, []) || [],
-      recent: pick(3, []) || [],
-      upcoming: pick(4, { invoices: [], totals: { pending: 0, count: 0 } }) || { invoices: [], totals: { pending: 0, count: 0 } },
-      alerts: pick(5, { lowStock: [], overdueInvoices: [], counts: {} }) || { lowStock: [], overdueInvoices: [], counts: {} },
-      activity: pick(6, { activity: [] })?.activity || [],
-    });
-    setLoading(false);
-    setRefreshing(false);
   }, [activeCompany?._id, range.from, range.to]);
 
   useEffect(() => {

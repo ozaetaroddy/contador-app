@@ -166,7 +166,7 @@ app.use(
         return callback(null, true);
       }
 
-      log('warn', `CORS rechazado: ${origin} (request ${String(callback.reqId || '').slice(0, 8)})`);
+      log('warn', `CORS rechazado: ${origin}`);
       // 🔧 FIX 4: usar status 403 en lugar de 500
       const err = new Error('CORS no permite este origen');
       err.status = 403;

@@ -58,7 +58,7 @@ export default function NoteDetail({ kind = 'credit' }) {
       const { data } = await api.post(`${endpoint}/${id}/emit`);
       if (data?.estado === 'AUTORIZADO' || data?.sriStatus === 'authorized') {
         toast.success(`${label} autorizada por el SRI.`);
-      } else if (data?.estado === 'DEVUELTA' || data?.sriStatus === 'returned') {
+      } else if (['DEVUELTO', 'DEVUELTA'].includes(data?.estado) || data?.sriStatus === 'returned') {
         toast.error('El SRI devolvió el documento. Revisa los mensajes.');
       } else {
         toast.info(`Documento enviado al SRI. Estado: ${sriStatus(data?.sriStatus || 'sent').label}`);

@@ -148,14 +148,20 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
   const [restoredAt, setRestoredAt] = useState(0);
   const autoTimerRef = useRef(null);
   const lastLookupRef = useRef('');
+  const lookupSeqRef = useRef(0);
   const draft = useDraft(draftStorageKey, { form }, { enabled: open && !isEdit });
 
-  useEffect(() => () => clearTimeout(autoTimerRef.current), []);
+  useEffect(() => () => {
+    clearTimeout(autoTimerRef.current);
+    lookupSeqRef.current += 1;
+  }, []);
 
   useEffect(() => {
     if (!open) {
       clearTimeout(autoTimerRef.current);
       lastLookupRef.current = '';
+      lookupSeqRef.current += 1;
+      setSriLoading(false);
       return;
     }
     setError('');
@@ -198,6 +204,8 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
   const discardDraft = () => {
     clearTimeout(autoTimerRef.current);
     lastLookupRef.current = '';
+    lookupSeqRef.current += 1;
+    setSriLoading(false);
     draft.discard();
     setForm(emptyForm({ type: defaultType }));
     setRestored(false);
@@ -232,11 +240,13 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
 
   const lookupSriIdentification = async (rawId = form.taxId, { auto = false } = {}) => {
     clearTimeout(autoTimerRef.current);
+    const reqId = ++lookupSeqRef.current;
     const digits = onlyDigits(rawId);
     if (digits.length !== 10 && digits.length !== 13) {
       const msg = 'Ingresa una cédula de 10 dígitos o un RUC de 13 dígitos para consultar el SRI.';
       setSriError(msg);
       setSriManual(false);
+      setSriLoading(false);
       if (!auto) toast.error(msg);
       return;
     }
@@ -246,6 +256,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     setSriManual(false);
     try {
       const { data } = await api.get(`/sri/identificacion/${digits}`);
+      if (lookupSeqRef.current !== reqId) return;
       const tipo = data.tipoIdentificacion || (digits.length === 10 ? '05' : '04');
       const identificacion =
         data.identificacion ||
@@ -274,6 +285,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
       }));
       toast.success(`Datos de "${data.razonSocial}" cargados desde el SRI.`);
     } catch (err) {
+      if (lookupSeqRef.current !== reqId) return;
       const msg = errorMessage(err);
       const manual = allowsManualSriFallback(err);
       setSriError(msg);
@@ -289,7 +301,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
       });
       if (!auto) toast.error(manual ? `${msg} Puedes registrarlo manualmente.` : msg);
     } finally {
-      setSriLoading(false);
+      if (lookupSeqRef.current === reqId) setSriLoading(false);
     }
   };
 
@@ -297,6 +309,8 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     const digits = onlyDigits(e.target.value).slice(0, 13);
     clearTimeout(autoTimerRef.current);
     lastLookupRef.current = '';
+    lookupSeqRef.current += 1;
+    setSriLoading(false);
     setForm((p) => ({
       ...p,
       taxId: digits,
@@ -428,6 +442,8 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
               onChange={(e) => {
                 clearTimeout(autoTimerRef.current);
                 lastLookupRef.current = '';
+                lookupSeqRef.current += 1;
+                setSriLoading(false);
                 set('taxType', e.target.value);
                 setTaxCheck(null);
                 setSriData(null);

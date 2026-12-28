@@ -10,6 +10,7 @@ const { requireCompanyRole } = require('../middleware/admin.middleware');
 const Contact = require('../models/Contact');
 const Invoice = require('../models/Invoice');
 const { safeRegex } = require('../utils/security');
+const { normalizeEndDate } = require('../utils/query');
 
 // ─── Carga dinámica de modelos opcionales ──────────────
 // Permite validar dependencias aunque el usuario no haya creado
@@ -207,6 +208,23 @@ router.get('/', async (req, res, next) => {
       ];
     }
 
+    if (hasDebt === 'true' || hasDebt === 'false') {
+      const debtors = await Invoice.aggregate([
+        {
+          $match: {
+            company: new mongoose.Types.ObjectId(req.company._id),
+            deletedAt: null,
+            status: { $nin: ['paid', 'cancelled'] },
+            sriStatus: 'authorized',
+            $expr: { $gt: ['$total', { $add: ['$paidAmount', 0.01] }] },
+          },
+        },
+        { $group: { _id: '$contact' } },
+      ]);
+      const debtorIds = debtors.map((d) => d._id).filter(Boolean);
+      filter._id = hasDebt === 'true' ? { $in: debtorIds } : { $nin: debtorIds };
+    }
+
     const pageNum = Math.max(1, parseInt(page) || 1);
     const limitNum = Math.min(200, Math.max(1, parseInt(limit) || 50));
 
@@ -359,7 +377,7 @@ router.get('/:id/invoices', async (req, res, next) => {
     if (from || to) {
       filter.date = {};
       if (from) filter.date.$gte = new Date(from);
-      if (to) filter.date.$lte = new Date(to);
+      if (to) filter.date.$lte = normalizeEndDate(to);
     }
 
     const pageNum = Math.max(1, parseInt(page) || 1);
@@ -430,13 +448,14 @@ router.get('/:id/statement', async (req, res, next) => {
       company: req.company._id,
       contact: req.params.id,
       deletedAt: null,
-      // 🔧 FIX 8: solo facturas con saldo pendiente (no paid/cancelled)
+      // 🔧 FIX 8: solo facturas autorizadas con saldo pendiente (no paid/cancelled)
       status: { $nin: ['paid', 'cancelled'] },
+      sriStatus: 'authorized',
     };
     if (from || to) {
       filter.date = {};
       if (from) filter.date.$gte = new Date(from);
-      if (to) filter.date.$lte = new Date(to);
+      if (to) filter.date.$lte = normalizeEndDate(to);
     }
 
     const invoices = await Invoice.find(filter)
@@ -580,6 +599,7 @@ router.get('/:id', async (req, res, next) => {
     const contact = await Contact.findOne({
       _id: req.params.id,
       company: req.company._id,
+      deletedAt: null,
     });
     if (!contact) return res.status(404).json({ message: 'Contacto no encontrado' });
     res.json(contact);

@@ -4,24 +4,46 @@ import { session } from '../api/client';
 
 const ThemeContext = createContext(null);
 
+const getSystemTheme = () => {
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+    return 'dark';
+  }
+  return 'light';
+};
+
+const normalizePreference = (value) => (
+  value === 'light' || value === 'dark' || value === 'auto' ? value : 'auto'
+);
+
 export function ThemeProvider({ children }) {
-  const [theme, setThemeState] = useState(() => {
+  // Preferencia del usuario: 'light', 'dark' o 'auto' (sigue al sistema).
+  const [preference, setPreference] = useState(() => {
     const saved = session.getTheme();
-    if (saved === 'light' || saved === 'dark') return saved;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
-      return 'dark';
-    }
-    return 'light';
+    if (saved === 'light' || saved === 'dark' || saved === 'auto') return saved;
+    return 'auto';
   });
+  const [systemTheme, setSystemTheme] = useState(getSystemTheme);
+
+  useEffect(() => {
+    if (preference !== 'auto') return undefined;
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!media) return undefined;
+    const onChange = () => setSystemTheme(media.matches ? 'dark' : 'light');
+    onChange();
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, [preference]);
+
+  const theme = preference === 'auto' ? systemTheme : preference;
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
-    session.setTheme(theme);
-  }, [theme]);
+    session.setTheme(preference);
+  }, [theme, preference]);
 
   const setTheme = useCallback((next) => {
-    setThemeState(next === 'dark' ? 'dark' : 'light');
+    setPreference(normalizePreference(next));
   }, []);
 
   const toggleTheme = useCallback(
@@ -34,7 +56,7 @@ export function ThemeProvider({ children }) {
         !reduced;
 
       if (!canAnimate) {
-        setThemeState(next);
+        setPreference(next);
         return;
       }
 
@@ -47,7 +69,7 @@ export function ThemeProvider({ children }) {
 
       try {
         const transition = document.startViewTransition(() => {
-          flushSync(() => setThemeState(next));
+          flushSync(() => setPreference(next));
         });
         transition.ready
           ?.then(() => {
@@ -70,13 +92,16 @@ export function ThemeProvider({ children }) {
         transition.updateCallbackDone?.catch(() => {});
       } catch {
         cleanup();
-        setThemeState(next);
+        setPreference(next);
       }
     },
     [theme]
   );
 
-  const value = useMemo(() => ({ theme, setTheme, toggleTheme }), [theme, setTheme, toggleTheme]);
+  const value = useMemo(
+    () => ({ theme, preference, setTheme, toggleTheme }),
+    [theme, preference, setTheme, toggleTheme]
+  );
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 

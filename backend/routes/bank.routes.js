@@ -11,6 +11,7 @@ const { requireCompanyRole } = require('../middleware/admin.middleware');
 
 const BankMovement = require('../models/BankMovement');
 const Invoice = require('../models/Invoice');
+const { normalizeEndDate } = require('../utils/query');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -165,7 +166,7 @@ router.get('/summary', async (req, res, next) => {
     if (from || to) {
       match.date = {};
       if (from) match.date.$gte = new Date(from);
-      if (to) match.date.$lte = new Date(to);
+      if (to) match.date.$lte = normalizeEndDate(to);
     }
 
     const result = await BankMovement.aggregate([
@@ -282,7 +283,7 @@ router.get('/', async (req, res, next) => {
     if (from || to) {
       filter.date = {};
       if (from) filter.date.$gte = new Date(from);
-      if (to) filter.date.$lte = new Date(to);
+      if (to) filter.date.$lte = normalizeEndDate(to);
     }
 
     const pageNum = Math.max(1, parseInt(page) || 1);
@@ -508,6 +509,12 @@ router.post(
         deletedAt: null,
       });
       if (!inv) return res.status(404).json({ message: 'Factura no encontrada' });
+      if (inv.status === 'cancelled' || inv.sriStatus !== 'authorized') {
+        return res.status(400).json({
+          message: 'Solo se pueden conciliar facturas autorizadas por el SRI.',
+          code: 'INVOICE_NOT_AUTHORIZED',
+        });
+      }
 
       // Validar que el tipo de factura sea compatible con el movimiento
       if (mov.type === 'credit' && inv.type !== 'sale') {
@@ -802,7 +809,7 @@ router.post(
         type: targetType,
         deletedAt: null,
         status: { $nin: ['paid', 'cancelled', 'returned'] },
-        sriStatus: { $nin: ['cancelled', 'returned'] },
+        sriStatus: 'authorized',
         date: { $gte: dateMin, $lte: dateMax },
       }).limit(50).lean();
 

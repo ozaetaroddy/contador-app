@@ -290,6 +290,20 @@ router.put('/me', protect, async (req, res, next) => {
         return res.status(403).json({ message: 'No tienes acceso a esa empresa' });
       }
 
+      const role = company.getRoleForUser
+        ? company.getRoleForUser(req.user._id)
+        : String(company.owner) === String(req.user._id)
+          ? 'owner'
+          : (company.members || []).find(
+              (m) => String(m.user) === String(req.user._id) && m.active !== false
+            )?.role || null;
+      if (role !== 'owner' && role !== 'admin') {
+        return res.status(403).json({
+          message: 'Solo el propietario o un administrador de la empresa puede modificar sus datos fiscales.',
+          code: 'FORBIDDEN_COMPANY_ROLE',
+        });
+      }
+
       // Validación de RUC duplicado (si cambia)
       if (companyUpdates.ruc && companyUpdates.ruc !== company.ruc) {
         const dup = await Company.findOne({

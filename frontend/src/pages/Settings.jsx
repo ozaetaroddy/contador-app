@@ -1284,12 +1284,7 @@ function PreferencesTab() {
       const next = data?.preferences || payload;
       updateUserLocal({ preferences: next });
       setPrefs({ ...DEFAULT_PREFS, ...next });
-      if (next.theme === 'light' || next.theme === 'dark') {
-        setTheme(next.theme);
-      } else if (next.theme === 'auto') {
-        const dark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-        setTheme(dark ? 'dark' : 'light');
-      }
+      setTheme(next.theme);
       toast.success('Preferencias guardadas.');
     } catch (err) {
       setPrefsError(errorMessage(err));
