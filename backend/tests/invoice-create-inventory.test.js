@@ -11,6 +11,8 @@ const {
 
 const Product = require('../models/Product');
 const StockMovement = require('../models/StockMovement');
+const Invoice = require('../models/Invoice');
+const Sequence = require('../models/Sequence');
 const { signToken } = require('../middleware/auth.middleware');
 const invoiceRoutes = require('../routes/invoice.routes');
 
@@ -311,5 +313,36 @@ describe('POST /api/invoices — inventario de compras y ventas', () => {
 
     assert.strictEqual(status, 400);
     assert.strictEqual(body.code, 'STOCK_ERROR');
+  });
+
+  test('la numeración automática salta números ya ocupados en la empresa', async () => {
+    await Invoice.init();
+    const next = await Sequence.peek(company, 'FACTURA');
+    const ocupado = next.nextFormatted;
+    await Invoice.create({
+      company: company._id,
+      type: 'purchase',
+      number: ocupado,
+      date: new Date(),
+      contact: supplier._id,
+      items: [{ description: 'Número ocupado', quantity: 1, unitPrice: 1, discount: 0, taxRate: 0 }],
+      subtotal: 1,
+      taxTotal: 0,
+      total: 1,
+    });
+
+    const { status, body } = await apiRequest(server.baseUrl, 'POST', '/api/invoices', {
+      token,
+      companyId: company._id,
+      body: {
+        type: 'sale',
+        date: new Date().toISOString(),
+        contact: client._id,
+        items: [{ description: 'Venta tras número ocupado', quantity: 1, unitPrice: 10, discount: 0, taxRate: 0 }],
+      },
+    });
+    assert.strictEqual(status, 201, body?.message);
+    assert.notStrictEqual(body.number, ocupado);
+    assert.ok(body.number > ocupado, `se esperaba un número mayor a ${ocupado}, se obtuvo ${body.number}`);
   });
 });

@@ -157,8 +157,14 @@ const generateInvoiceNumber = async (company, type, userId = null) => {
   // El número de factura es único por empresa sin distinguir venta/compra.
   // Usar una sola secuencia evita que ventas y compras generen el mismo número
   // (p. ej. ambas empezando en 001-001-000000001) y colisionen en el índice único.
-  const seq = await Sequence.nextFor(company, 'FACTURA', { userId });
-  return seq.format();
+  // Además saltamos números ya ocupados por datos históricos o migraciones.
+  for (let intento = 0; intento < 10000; intento += 1) {
+    const seq = await Sequence.nextFor(company, 'FACTURA', { userId });
+    const number = seq.format();
+    const exists = await Invoice.exists({ company: company._id, number });
+    if (!exists) return number;
+  }
+  throw new Error('No se pudo generar un número de factura único');
 };
 
 // 🔧 FIX 8: validar contacto
