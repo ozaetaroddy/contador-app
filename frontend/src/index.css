@@ -2942,6 +2942,223 @@ a:focus-visible {
   }
 }
 
+/* ═══════════════════ Movimiento y transiciones ═══════════════════ */
+:root {
+  --motion-fast: 160ms;
+  --motion-base: 240ms;
+  --motion-slow: 380ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-soft: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Navegación entre páginas: solo el contenido se mueve, la carcasa queda estable */
+.page-transition {
+  min-width: 0;
+  view-transition-name: app-content;
+  animation: pageEnterSmooth var(--motion-slow) var(--ease-out-soft) both;
+  will-change: opacity, transform;
+}
+@keyframes pageEnterSmooth {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.theme-transitioning .page-transition {
+  view-transition-name: none;
+}
+::view-transition {
+  background: transparent;
+}
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-group(root) {
+  animation: none !important;
+  mix-blend-mode: normal;
+}
+::view-transition-group(app-content) {
+  z-index: 2;
+  animation: none !important;
+}
+::view-transition-old(app-content),
+::view-transition-new(app-content) {
+  mix-blend-mode: normal;
+  animation-fill-mode: both;
+}
+::view-transition-old(app-content) {
+  animation: vtContentOut 180ms var(--ease-in-soft) both;
+}
+::view-transition-new(app-content) {
+  animation: vtContentIn 360ms var(--ease-out-soft) both;
+}
+@keyframes vtContentOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.996); }
+}
+@keyframes vtContentIn {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.996); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* Barra superior con profundidad al desplazar */
+.topbar {
+  transition: background-color var(--motion-base) ease, box-shadow 280ms ease, border-color var(--motion-base) ease;
+}
+.topbar.is-scrolled {
+  box-shadow: inset 0 -1px 0 var(--glass-edge), 0 10px 30px rgba(18, 38, 76, 0.08);
+}
+[data-theme="dark"] .topbar.is-scrolled {
+  box-shadow: inset 0 -1px 0 var(--glass-edge), 0 12px 32px rgba(0, 0, 0, 0.32);
+}
+
+/* Navegación lateral */
+.nav-item {
+  transition: background-color 0.2s var(--ease-standard), color 0.2s ease, box-shadow 0.24s ease;
+}
+.nav-item svg {
+  transition: transform 0.24s var(--ease-out-soft), color 0.2s ease;
+}
+.nav-item:hover svg {
+  transform: scale(1.12);
+}
+.nav-item.active svg {
+  transform: scale(1.05);
+}
+.nav-item::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  width: 3px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  opacity: 0;
+  transform: translateY(-50%) scaleY(0.35);
+  transition: opacity 0.22s ease, transform 0.3s var(--ease-out-soft);
+}
+.nav-item.active::before {
+  opacity: 1;
+  transform: translateY(-50%) scaleY(1);
+}
+
+/* Selectores con búsqueda */
+.select-chevron {
+  transition: transform 0.22s var(--ease-out-soft);
+}
+button[aria-expanded="true"] .select-chevron {
+  transform: rotate(180deg);
+}
+.select-menu {
+  animation: selectMenuIn 0.17s var(--ease-out-soft) both;
+  transform-origin: top center;
+}
+.select-menu[data-placement="top"] {
+  animation-name: selectMenuInTop;
+  transform-origin: bottom center;
+}
+@keyframes selectMenuIn {
+  from { opacity: 0; transform: translate3d(0, -5px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes selectMenuInTop {
+  from { opacity: 0; transform: translate3d(0, 5px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* Notificaciones */
+.notif-popover {
+  animation: popoverIn 0.19s var(--ease-out-soft) both;
+  transform-origin: top right;
+}
+@keyframes popoverIn {
+  from { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.975); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* Modales con entrada y salida */
+.modal-backdrop {
+  animation: modalBackdropIn 0.22s ease both;
+}
+.modal-backdrop.is-closing {
+  animation: modalBackdropOut 0.18s ease both;
+  pointer-events: none;
+}
+.modal {
+  animation: modalEnter 0.26s var(--ease-out-soft) both;
+}
+.modal.is-closing {
+  animation: modalExit 0.18s var(--ease-in-soft) both;
+  pointer-events: none;
+}
+@keyframes modalBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes modalBackdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes modalEnter {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.975); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes modalExit {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.98); }
+}
+
+/* Avisos toast */
+.toast {
+  animation: toastEnter 0.3s var(--ease-out-soft) both;
+  will-change: opacity, transform;
+}
+.toast.is-leaving {
+  animation: toastExit 0.18s var(--ease-in-soft) both;
+  pointer-events: none;
+}
+@keyframes toastEnter {
+  from { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.97); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes toastExit {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.98); }
+}
+
+/* Enlaces, pestañas y tablas */
+a {
+  transition: color var(--motion-fast) ease;
+}
+.tab {
+  transition: background-color 0.2s var(--ease-standard), color 0.2s ease, box-shadow 0.2s ease, transform 0.2s var(--ease-out-soft);
+}
+.tab:active {
+  transform: scale(0.97);
+}
+.table tbody tr {
+  transition: background-color var(--motion-fast) ease;
+}
+
+/* Interruptor estilo iOS */
+.switch {
+  transition: background-color 0.22s var(--ease-standard);
+}
+.switch::after {
+  transition: transform 0.24s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+/* Menú lateral móvil */
+@media (max-width: 960px) {
+  .sidebar {
+    transition: transform 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+  .sidebar-overlay {
+    transition: opacity var(--motion-base) var(--ease-standard), visibility var(--motion-base) var(--ease-standard);
+  }
+}
+
 @media print {
   .app-ambient,
   .session-transition {
@@ -2966,12 +3183,47 @@ a:focus-visible {
   .auth-hero-brand,
   .auth-hero-content,
   .auth-hero-points,
-  .page-transition {
+  .page-transition,
+  .select-menu,
+  .notif-popover,
+  .modal,
+  .modal-backdrop,
+  .toast {
     animation: none !important;
+  }
+  .page-transition,
+  .nav-item,
+  .btn,
+  .tab,
+  .card,
+  .stat-card,
+  .company-card,
+  .sidebar,
+  .sidebar-overlay,
+  .select-chevron,
+  .switch,
+  .switch::after,
+  .topbar,
+  .input,
+  .select,
+  .textarea,
+  a {
+    transition: none !important;
+  }
+  .nav-item:hover svg,
+  .nav-item.active svg,
+  .btn:active:not(:disabled),
+  .tab:active,
+  .stat-card:hover,
+  .company-card:hover {
+    transform: none !important;
   }
   ::view-transition-old(root),
   ::view-transition-new(root),
-  ::view-transition-group(root) {
+  ::view-transition-group(root),
+  ::view-transition-old(app-content),
+  ::view-transition-new(app-content),
+  ::view-transition-group(app-content) {
     animation: none !important;
   }
 }

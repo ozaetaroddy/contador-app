@@ -1,4 +1,4 @@
-import React, { useEffect, useId } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -405,6 +405,26 @@ export function Pagination({ page = 1, pages = 1, total = 0, limit = 20, onChang
 
 export function Modal({ open, onClose, title, subtitle, children, footer, size = 'md', closeOnBackdrop = true }) {
   const titleId = useId();
+  const [rendered, setRendered] = useState(open);
+  const closeTimer = useRef(null);
+  // Conserva el último contenido visible para que la animación de salida no
+  // dependa de props que el padre ya limpió al cerrar el modal.
+  const snapshotRef = useRef({ title, subtitle, children, footer, size });
+  if (open) snapshotRef.current = { title, subtitle, children, footer, size };
+
+  // Mantiene el modal montado unos milisegundos al cerrarse para reproducir
+  // una salida suave sin bloquear la interacción con la pantalla.
+  useEffect(() => {
+    clearTimeout(closeTimer.current);
+    if (open) {
+      setRendered(true);
+      return undefined;
+    }
+    if (!rendered) return undefined;
+    closeTimer.current = setTimeout(() => setRendered(false), 190);
+    return () => clearTimeout(closeTimer.current);
+  }, [open, rendered]);
+
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
@@ -419,30 +439,32 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
     };
   }, [open, onClose]);
 
-  if (!open) return null;
-  const sizeClass = size === 'sm' ? 'modal-sm' : size === 'lg' ? 'modal-lg' : size === 'xl' ? 'modal-xl' : '';
+  if (!open && !rendered) return null;
+  const closing = !open;
+  const view = open ? { title, subtitle, children, footer, size } : snapshotRef.current;
+  const sizeClass = view.size === 'sm' ? 'modal-sm' : view.size === 'lg' ? 'modal-lg' : view.size === 'xl' ? 'modal-xl' : '';
 
   return createPortal(
     <div
-      className="modal-backdrop"
+      className={cn('modal-backdrop', closing && 'is-closing')}
       onMouseDown={(e) => {
-        if (closeOnBackdrop && e.target === e.currentTarget) onClose?.();
+        if (closeOnBackdrop && !closing && e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className={cn('modal', sizeClass)} role="dialog" aria-modal="true" aria-labelledby={title ? titleId : undefined}>
-        {(title || onClose) && (
+      <div className={cn('modal', sizeClass, closing && 'is-closing')} role="dialog" aria-modal="true" aria-labelledby={view.title ? titleId : undefined}>
+        {(view.title || onClose) && (
           <div className="modal-header">
             <div>
-              {title && <h2 className="modal-title" id={titleId}>{title}</h2>}
-              {subtitle && <p className="modal-subtitle">{subtitle}</p>}
+              {view.title && <h2 className="modal-title" id={titleId}>{view.title}</h2>}
+              {view.subtitle && <p className="modal-subtitle">{view.subtitle}</p>}
             </div>
-            {onClose && (
+            {onClose && !closing && (
               <IconButton icon={X} label="Cerrar" onClick={onClose} />
             )}
           </div>
         )}
-        <div className="modal-body">{children}</div>
-        {footer && <div className="modal-footer">{footer}</div>}
+        <div className="modal-body">{view.children}</div>
+        {view.footer && <div className="modal-footer">{view.footer}</div>}
       </div>
     </div>,
     document.body

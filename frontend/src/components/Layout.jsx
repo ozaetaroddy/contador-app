@@ -98,7 +98,15 @@ export default function Layout() {
   const [notifications, setNotifications] = useState([]);
   const [unread, setUnread] = useState(0);
   const [notifLoading, setNotifLoading] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const notifRef = useRef(null);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 6);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     setSidebarOpen(false);
@@ -251,7 +259,7 @@ export default function Layout() {
       </aside>
 
       <div className="main-area">
-        <header className="topbar">
+        <header className={`topbar${scrolled ? ' is-scrolled' : ''}`}>
           <div className="row gap-8">
             <button
               type="button"
@@ -282,6 +290,7 @@ export default function Layout() {
                   if (!notifOpen) loadNotifications();
                 }}
                 aria-label="Notificaciones"
+                aria-expanded={notifOpen}
                 title="Notificaciones"
                 style={{ position: 'relative' }}
               >
@@ -310,7 +319,7 @@ export default function Layout() {
               </button>
               {notifOpen && (
                 <div
-                  className="card"
+                  className="card notif-popover"
                   style={{
                     position: 'absolute',
                     right: 0,

@@ -1,5 +1,6 @@
 import React from 'react';
 import { useAppNavigate } from '../hooks/useAppNavigate';
+import { preloadRoute } from '../routes';
 
 function hrefOf(to) {
   if (typeof to === 'string') return to;
@@ -26,7 +27,19 @@ export default function AppLink({ to, onClick, children, replace, ...rest }) {
   };
 
   return (
-    <a href={hrefOf(to)} {...rest} onClick={handleClick}>
+    <a
+      href={hrefOf(to)}
+      {...rest}
+      onClick={handleClick}
+      onMouseEnter={(event) => {
+        rest.onMouseEnter?.(event);
+        if (to) preloadRoute(to);
+      }}
+      onFocus={(event) => {
+        rest.onFocus?.(event);
+        if (to) preloadRoute(to);
+      }}
+    >
       {children}
     </a>
   );

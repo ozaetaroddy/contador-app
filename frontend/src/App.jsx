@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useLayoutEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
@@ -18,7 +18,9 @@ import {
 
 function ScrollToTop() {
   const { pathname } = useLocation();
-  useEffect(() => {
+  // Se ejecuta antes de pintar para que la nueva captura de la transición
+  // de vista ya esté en la parte superior de la página.
+  useLayoutEffect(() => {
     window.scrollTo(0, 0);
   }, [pathname]);
   return null;

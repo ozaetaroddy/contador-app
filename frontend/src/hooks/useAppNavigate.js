@@ -43,13 +43,15 @@ export function useAppNavigate() {
         return routerNavigate(to, routerOptions);
       }
 
+      const loadPromise = targetPath ? preloadRoute(targetPath) : Promise.resolve();
+
       if (!supportsViewTransitions() || prefersReducedMotion()) {
         if (targetPath) preloadRoute(targetPath);
         return routerNavigate(to, routerOptions);
       }
 
       const update = async () => {
-        if (targetPath) await preloadRoute(targetPath);
+        await loadPromise;
         flushSync(() => routerNavigate(to, routerOptions));
         disablePageEnterAnimation();
       };

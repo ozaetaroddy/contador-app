@@ -6,14 +6,20 @@ const ToastContext = createContext(null);
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const timers = useRef(new Map());
+  const dismissing = useRef(new Set());
 
   const dismiss = useCallback((id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    if (dismissing.current.has(id)) return;
+    dismissing.current.add(id);
+    setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
     const timer = timers.current.get(id);
-    if (timer) {
-      clearTimeout(timer);
+    if (timer) clearTimeout(timer);
+    const exitTimer = setTimeout(() => {
       timers.current.delete(id);
-    }
+      dismissing.current.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 190);
+    timers.current.set(id, exitTimer);
   }, []);
 
   const push = useCallback(
@@ -45,7 +51,11 @@ export function ToastProvider({ children }) {
         {toasts.map((t) => {
           const Icon = t.type === 'success' ? CheckCircle2 : t.type === 'error' ? AlertCircle : Info;
           return (
-            <div key={t.id} className={`toast ${t.type}`} role={t.type === 'error' ? 'alert' : 'status'}>
+            <div
+              key={t.id}
+              className={`toast ${t.type}${t.leaving ? ' is-leaving' : ''}`}
+              role={t.type === 'error' ? 'alert' : 'status'}
+            >
               <Icon size={18} className="toast-icon" />
               <div className="toast-content">{t.message}</div>
               <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="Cerrar notificación">

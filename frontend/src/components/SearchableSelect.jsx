@@ -160,7 +160,7 @@ export default function SearchableSelect({
               }}
             />
           )}
-          <ChevronDown size={15} style={{ opacity: 0.6 }} />
+          <ChevronDown size={15} className="select-chevron" style={{ opacity: 0.6 }} />
         </span>
       </button>
 
@@ -168,8 +168,9 @@ export default function SearchableSelect({
         createPortal(
           <div
             ref={menuRef}
-            className="card"
+            className="card select-menu"
             role="listbox"
+            data-placement={menuStyle?.bottom !== undefined ? 'top' : 'bottom'}
             style={{
               ...(menuStyle || { position: 'fixed', zIndex: 300, left: -9999, top: -9999, width: 240 }),
               overflow: 'hidden',
