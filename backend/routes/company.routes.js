@@ -26,6 +26,15 @@ const log = (level, msg) => {
 
 const shortId = (id) => String(id || '').slice(-6);
 
+const COMPANY_ROLE_LABELS = {
+  owner: 'Propietario',
+  admin: 'Administrador',
+  accountant: 'Contador',
+  assistant: 'Asistente',
+};
+
+const roleLabel = (role) => COMPANY_ROLE_LABELS[role] || role;
+
 const SAFE_PROJECTION =
   '-certificado.p12Encrypted -certificado.p12PasswordEncrypted -__v';
 
@@ -490,7 +499,7 @@ router.post(
       );
       if (existing) {
         return res.status(400).json({
-          message: `El usuario ya es miembro con rol "${existing.role}". Usa PATCH para cambiar su rol.`,
+          message: `El usuario ya es miembro con rol "${roleLabel(existing.role)}". Usa PATCH para cambiar su rol.`,
         });
       }
       req.company.members.push({
@@ -503,7 +512,7 @@ router.post(
       await req.company.save();
       log('info', `Miembro añadido a ${shortId(req.company._id)}: ${user.email} (${value.role})`);
       res.status(201).json({
-        message: `${user.name} añadido como ${value.role}`,
+        message: `${user.name} añadido como ${roleLabel(value.role)}`,
         member: {
           user: {
             _id: user._id,
