@@ -6,12 +6,15 @@ const sri = require('../services/sri-consulta.service');
 const {
   SriConsultaError,
   normalizeRuc,
+  normalizeIdentificacion,
+  isValidCedulaEC,
   normalizeClaveAcceso,
   parseSriDate,
   mapearDatosRuc,
   parsearComprobanteXml,
   parsearRespuestaAutorizacion,
   consultarRucSRI,
+  consultarIdentificacionSRI,
   consultarComprobanteSRI,
   clearCache,
 } = sri;
@@ -326,6 +329,84 @@ describe('Servicio de consultas SRI', () => {
         assert.strictEqual(err.status, 404);
         assert.strictEqual(err.code, 'RUC_NOT_FOUND');
         assert.match(err.message, /No se encontraron datos en el SRI/);
+        return true;
+      }
+    );
+  });
+
+  test('normaliza identificación: RUC 13 dígitos y cédula 10 dígitos válida', () => {
+    assert.deepStrictEqual(normalizeIdentificacion('1791251237001'), {
+      tipo: '04',
+      identificacion: '1791251237001',
+      ruc: '1791251237001',
+    });
+    assert.deepStrictEqual(normalizeIdentificacion('1710034065'), {
+      tipo: '05',
+      identificacion: '1710034065',
+      ruc: '1710034065001',
+    });
+    assert.strictEqual(isValidCedulaEC('1710034065'), true);
+    assert.strictEqual(isValidCedulaEC('1710034066'), false);
+    assert.throws(() => normalizeIdentificacion('1710034066'), (err) => {
+      assert.ok(err instanceof SriConsultaError);
+      assert.strictEqual(err.status, 400);
+      assert.strictEqual(err.code, 'INVALID_CEDULA');
+      assert.match(err.message, /cédula válida de 10 dígitos/);
+      return true;
+    });
+    assert.throws(() => normalizeIdentificacion('12345'), (err) => {
+      assert.strictEqual(err.status, 400);
+      assert.strictEqual(err.code, 'INVALID_IDENTIFICACION');
+      return true;
+    });
+  });
+
+  test('consulta cédula al SRI usando cédula + 001 y conserva la identificación original', async () => {
+    const calls = [];
+    const persona = {
+      ...CONTRIBUYENTE,
+      numeroRuc: '1710034065001',
+      razonSocial: 'ESPINOSA FLORES DORA MARGARITA',
+      tipoContribuyente: 'PERSONA NATURAL',
+    };
+    global.fetch = async (url) => {
+      calls.push(String(url));
+      if (String(url).includes('ConsultaRuc')) {
+        return jsonResponse({ contribuyentes: [persona] });
+      }
+      return jsonResponse(ESTABLECIMIENTOS);
+    };
+
+    const data = await consultarIdentificacionSRI('1710034065');
+    assert.strictEqual(calls[0].includes('ruc=1710034065001'), true);
+    assert.strictEqual(data.razonSocial, 'ESPINOSA FLORES DORA MARGARITA');
+    assert.strictEqual(data.identificacion, '1710034065');
+    assert.strictEqual(data.tipoIdentificacion, '05');
+    assert.strictEqual(data.ruc, '1710034065001');
+  });
+
+  test('consulta RUC por endpoint de identificación y devuelve tipo 04', async () => {
+    global.fetch = async (url) => {
+      if (String(url).includes('ConsultaRuc')) {
+        return jsonResponse({ contribuyentes: [CONTRIBUYENTE] });
+      }
+      return jsonResponse(ESTABLECIMIENTOS);
+    };
+    const data = await consultarIdentificacionSRI('1791251237001');
+    assert.strictEqual(data.identificacion, '1791251237001');
+    assert.strictEqual(data.tipoIdentificacion, '04');
+    assert.strictEqual(data.razonSocial, CONTRIBUYENTE.razonSocial);
+  });
+
+  test('cédula sin datos en el SRI devuelve 404 con mensaje de cédula', async () => {
+    global.fetch = async () => ({ ok: true, status: 204, json: async () => null });
+    await assert.rejects(
+      () => consultarIdentificacionSRI('1710034065'),
+      (err) => {
+        assert.ok(err instanceof SriConsultaError);
+        assert.strictEqual(err.status, 404);
+        assert.strictEqual(err.code, 'CEDULA_NOT_FOUND');
+        assert.match(err.message, /cédula 1710034065/);
         return true;
       }
     );

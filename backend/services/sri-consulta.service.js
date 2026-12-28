@@ -186,6 +186,79 @@ function normalizeRuc(input) {
   return ruc;
 }
 
+const PROVINCIAS_CEDULA = new Set([
+  '01', '02', '03', '04', '05', '06', '07', '08', '09', '10',
+  '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
+  '21', '22', '23', '24', '30',
+]);
+
+// Valida una cédula ecuatoriana (10 dígitos, módulo 10).
+function isValidCedulaEC(cedula) {
+  if (!/^\d{10}$/.test(cedula)) return false;
+  if (!PROVINCIAS_CEDULA.has(cedula.slice(0, 2))) return false;
+  if (Number(cedula[2]) >= 6) return false;
+  let suma = 0;
+  for (let i = 0; i < 9; i++) {
+    let mult = Number(cedula[i]) * (i % 2 === 0 ? 2 : 1);
+    if (mult > 9) mult -= 9;
+    suma += mult;
+  }
+  const residuo = suma % 10;
+  const esperado = residuo === 0 ? 0 : 10 - residuo;
+  return Number(cedula[9]) === esperado;
+}
+
+/**
+ * Acepta una cédula (10 dígitos) o un RUC (13 dígitos) y devuelve los datos
+ * necesarios para consultar el catastro del SRI. Para una cédula se usa el RUC
+ * asociado de persona natural (cédula + 001), ya que el catastro del SRI
+ * consulta por RUC.
+ */
+function normalizeIdentificacion(input) {
+  const digits = String(input || '').replace(/\D/g, '');
+  if (/^\d{13}$/.test(digits)) {
+    return { tipo: '04', identificacion: digits, ruc: digits };
+  }
+  if (/^\d{10}$/.test(digits)) {
+    if (!isValidCedulaEC(digits)) {
+      throw new SriConsultaError('Ingresa una cédula válida de 10 dígitos.', {
+        status: 400,
+        code: 'INVALID_CEDULA',
+      });
+    }
+    return { tipo: '05', identificacion: digits, ruc: `${digits}001` };
+  }
+  throw new SriConsultaError(
+    'Ingresa una cédula de 10 dígitos o un RUC de 13 dígitos para consultar el SRI.',
+    { status: 400, code: 'INVALID_IDENTIFICACION' }
+  );
+}
+
+async function consultarIdentificacionSRI(input) {
+  const info = normalizeIdentificacion(input);
+  try {
+    const data = await consultarRucSRI(info.ruc);
+    return {
+      ...data,
+      ruc: info.ruc,
+      identificacion: info.identificacion,
+      tipoIdentificacion: info.tipo,
+    };
+  } catch (err) {
+    if (
+      info.tipo === '05' &&
+      err instanceof SriConsultaError &&
+      err.code === 'RUC_NOT_FOUND'
+    ) {
+      throw new SriConsultaError(
+        `No se encontraron datos en el SRI para la cédula ${info.identificacion}. Verifica que el número sea correcto.`,
+        { status: 404, code: 'CEDULA_NOT_FOUND' }
+      );
+    }
+    throw err;
+  }
+}
+
 function normalizeClaveAcceso(input) {
   const clave = String(input || '').replace(/\D/g, '');
   if (!/^\d{49}$/.test(clave)) {
@@ -683,12 +756,15 @@ async function consultarComprobanteSRI(claveInput) {
 module.exports = {
   SriConsultaError,
   normalizeRuc,
+  normalizeIdentificacion,
+  isValidCedulaEC,
   normalizeClaveAcceso,
   parseSriDate,
   mapearDatosRuc,
   parsearComprobanteXml,
   parsearRespuestaAutorizacion,
   consultarRucSRI,
+  consultarIdentificacionSRI,
   consultarComprobanteSRI,
   clearCache,
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Search, ShieldCheck } from 'lucide-react';
 import api, { errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';
@@ -133,10 +133,18 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
   const [sriError, setSriError] = useState('');
   const [restored, setRestored] = useState(false);
   const [restoredAt, setRestoredAt] = useState(0);
+  const autoTimerRef = useRef(null);
+  const lastLookupRef = useRef('');
   const draft = useDraft(draftStorageKey, { form }, { enabled: open && !isEdit });
 
+  useEffect(() => () => clearTimeout(autoTimerRef.current), []);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      clearTimeout(autoTimerRef.current);
+      lastLookupRef.current = '';
+      return;
+    }
     setError('');
     setTaxCheck(null);
     setSriData(null);
@@ -174,6 +182,8 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
   }, [open, contact, defaultType, draftStorageKey]);
 
   const discardDraft = () => {
+    clearTimeout(autoTimerRef.current);
+    lastLookupRef.current = '';
     draft.discard();
     setForm(emptyForm({ type: defaultType }));
     setRestored(false);
@@ -205,22 +215,30 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     }
   };
 
-  const lookupSriRuc = async () => {
-    const ruc = onlyDigits(form.taxId);
-    if (!/^\d{13}$/.test(ruc)) {
-      setSriError('Ingresa un RUC de 13 dígitos para consultar el SRI.');
+  const lookupSriIdentification = async (rawId = form.taxId, { auto = false } = {}) => {
+    clearTimeout(autoTimerRef.current);
+    const digits = onlyDigits(rawId);
+    if (digits.length !== 10 && digits.length !== 13) {
+      const msg = 'Ingresa una cédula de 10 dígitos o un RUC de 13 dígitos para consultar el SRI.';
+      setSriError(msg);
+      if (!auto) toast.error(msg);
       return;
     }
+    lastLookupRef.current = digits;
     setSriLoading(true);
     setSriError('');
     try {
-      const { data } = await api.get(`/sri/ruc/${ruc}`);
-      setSriData(data);
-      setTaxCheck({ valid: true, normalized: data.ruc || ruc });
+      const { data } = await api.get(`/sri/identificacion/${digits}`);
+      const tipo = data.tipoIdentificacion || (digits.length === 10 ? '05' : '04');
+      const identificacion =
+        data.identificacion ||
+        (tipo === '05' ? String(data.ruc || digits).slice(0, 10) : data.ruc || digits);
+      setSriData({ ...data, identificacion, tipoIdentificacion: tipo });
+      setTaxCheck({ valid: true, normalized: identificacion });
       setForm((p) => ({
         ...p,
-        taxType: '04',
-        taxId: data.ruc || ruc,
+        taxType: tipo,
+        taxId: identificacion,
         name: data.razonSocial || p.name,
         tradeName: data.nombreComercial || p.tradeName || '',
         address: p.address?.trim() ? p.address : (data.direccion || ''),
@@ -240,9 +258,25 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     } catch (err) {
       const msg = errorMessage(err);
       setSriError(msg);
-      toast.error(msg);
+      if (!auto) toast.error(msg);
     } finally {
       setSriLoading(false);
+    }
+  };
+
+  const handleTaxIdChange = (e) => {
+    const digits = onlyDigits(e.target.value).slice(0, 13);
+    clearTimeout(autoTimerRef.current);
+    lastLookupRef.current = '';
+    set('taxId', digits);
+    setTaxCheck(null);
+    setSriData(null);
+    setSriError('');
+    if (digits.length === 10 || digits.length === 13) {
+      autoTimerRef.current = setTimeout(() => {
+        if (lastLookupRef.current === digits) return;
+        lookupSriIdentification(digits, { auto: true });
+      }, 450);
     }
   };
 
@@ -353,7 +387,17 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
             <Input value={form.tradeName} onChange={(e) => set('tradeName', e.target.value)} maxLength={200} />
           </Field>
           <Field label="Tipo de identificación" hint="RUC para empresas, cédula para personas naturales, consumidor final para ventas sin identificación, pasaporte o identificación del exterior para extranjeros.">
-            <Select value={form.taxType} onChange={(e) => { set('taxType', e.target.value); setTaxCheck(null); setSriData(null); setSriError(''); }}>
+            <Select
+              value={form.taxType}
+              onChange={(e) => {
+                clearTimeout(autoTimerRef.current);
+                lastLookupRef.current = '';
+                set('taxType', e.target.value);
+                setTaxCheck(null);
+                setSriData(null);
+                setSriError('');
+              }}
+            >
               {TAX_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
             </Select>
           </Field>
@@ -361,14 +405,16 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
             label="Identificación (RUC / cédula)"
             hint={
               form.taxType === '04'
-                ? 'Número sin guiones (13 dígitos). Pulsa «Consultar SRI» para autocompletar razón social, dirección y situación tributaria.'
-                : 'Número sin guiones. El SRI valida su estructura según el tipo: RUC 13 dígitos, cédula 10 dígitos.'
+                ? 'Número sin guiones (13 dígitos). Al escribirlo completo o pulsar «Consultar SRI» se autocompletan razón social, dirección y situación tributaria.'
+                : form.taxType === '05'
+                  ? 'Número sin guiones (10 dígitos). Al escribirlo completo o pulsar «Consultar SRI» se autocompletan los datos registrados en el SRI.'
+                  : 'Número sin guiones. El SRI valida su estructura según el tipo: RUC 13 dígitos, cédula 10 dígitos.'
             }
           >
             <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
               <Input
                 value={form.taxId}
-                onChange={(e) => { set('taxId', onlyDigits(e.target.value).slice(0, 13)); setTaxCheck(null); setSriData(null); setSriError(''); }}
+                onChange={handleTaxIdChange}
                 disabled={form.taxType === '07'}
                 inputMode="numeric"
                 placeholder={form.taxType === '04' ? '1314899178001' : form.taxType === '05' ? '1712345678' : ''}
@@ -379,8 +425,13 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
                   Validar
                 </Button>
               ) : null}
-              {form.taxType === '04' ? (
-                <Button variant="secondary" icon={Search} onClick={lookupSriRuc} loading={sriLoading}>
+              {form.taxType === '04' || form.taxType === '05' ? (
+                <Button
+                  variant="secondary"
+                  icon={Search}
+                  onClick={() => lookupSriIdentification()}
+                  loading={sriLoading}
+                >
                   Consultar SRI
                 </Button>
               ) : null}
@@ -408,7 +459,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
                 {' · '}Estado SRI: {sriData.estado || '—'}
                 {sriData.actividadEconomica ? ` · ${sriData.actividadEconomica}` : ''}
                 {sriData.estado && sriData.estado !== 'ACTIVO'
-                  ? ' — Verifica la situación del proveedor antes de registrar compras.'
+                  ? ' — Verifica la situación del contacto antes de emitir o registrar comprobantes.'
                   : ''}
               </Alert>
             </div>

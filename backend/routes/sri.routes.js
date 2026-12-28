@@ -7,6 +7,7 @@ const { protect } = require('../middleware/auth.middleware');
 const { requireCompany } = require('../middleware/company.middleware');
 const {
   consultarRucSRI,
+  consultarIdentificacionSRI,
   consultarComprobanteSRI,
   SriConsultaError,
   normalizeClaveAcceso,
@@ -53,6 +54,22 @@ router.get('/ruc/:ruc', consultaLimiter, async (req, res, next) => {
   try {
     const data = await consultarRucSRI(req.params.ruc);
     log('info', `Consulta RUC ${data.ruc}: ${data.razonSocial}`);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.json(data);
+  } catch (err) {
+    if (sendSriError(res, err)) return;
+    next(err);
+  }
+});
+
+// ─── GET /api/sri/identificacion/:identificacion — Cédula o RUC ──
+router.get('/identificacion/:identificacion', consultaLimiter, async (req, res, next) => {
+  try {
+    const data = await consultarIdentificacionSRI(req.params.identificacion);
+    log(
+      'info',
+      `Consulta ${data.tipoIdentificacion === '05' ? 'cédula' : 'RUC'} ${data.identificacion}: ${data.razonSocial}`
+    );
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.json(data);
   } catch (err) {

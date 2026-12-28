@@ -154,8 +154,10 @@ const validateItemsCoherence = (items) => {
 
 // 🔧 FIX 1: usar Sequence.nextFor() + format()
 const generateInvoiceNumber = async (company, type, userId = null) => {
-  const documentType = type === 'sale' ? 'FACTURA' : 'COMPRA';
-  const seq = await Sequence.nextFor(company, documentType, { userId });
+  // El número de factura es único por empresa sin distinguir venta/compra.
+  // Usar una sola secuencia evita que ventas y compras generen el mismo número
+  // (p. ej. ambas empezando en 001-001-000000001) y colisionen en el índice único.
+  const seq = await Sequence.nextFor(company, 'FACTURA', { userId });
   return seq.format();
 };
 

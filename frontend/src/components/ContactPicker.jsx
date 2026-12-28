@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api, { errorMessage } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { ShieldCheck } from 'lucide-react';
@@ -24,6 +24,8 @@ export default function ContactPicker({
   const [sriInfo, setSriInfo] = useState(null);
   const [sriError, setSriError] = useState('');
   const [formError, setFormError] = useState('');
+  const autoTimerRef = useRef(null);
+  const lastLookupRef = useRef('');
   const [form, setForm] = useState({
     name: '', type: 'client', taxType: '04', taxId: '', tradeName: '', address: '',
     email: '', phone: '', isRimpe: false, rimpeType: 'ninguno',
@@ -49,6 +51,14 @@ export default function ContactPicker({
     load();
   }, [load, reloadKey]);
 
+  useEffect(() => () => clearTimeout(autoTimerRef.current), []);
+  useEffect(() => {
+    if (!quickOpen) {
+      clearTimeout(autoTimerRef.current);
+      lastLookupRef.current = '';
+    }
+  }, [quickOpen]);
+
   const options = useMemo(
     () =>
       contacts.map((c) => ({
@@ -61,6 +71,8 @@ export default function ContactPicker({
   );
 
   const openQuick = () => {
+    clearTimeout(autoTimerRef.current);
+    lastLookupRef.current = '';
     setForm({
       name: '',
       type: role === 'supplier' ? 'supplier' : role === 'client' ? 'client' : 'client',
@@ -81,21 +93,29 @@ export default function ContactPicker({
     setQuickOpen(true);
   };
 
-  const lookupRuc = async () => {
-    const ruc = onlyDigits(form.taxId);
-    if (!/^\d{13}$/.test(ruc)) {
-      setSriError('Ingresa un RUC de 13 dígitos para consultar el SRI.');
+  const lookupSriIdentification = async (rawId = form.taxId, { auto = false } = {}) => {
+    clearTimeout(autoTimerRef.current);
+    const digits = onlyDigits(rawId);
+    if (digits.length !== 10 && digits.length !== 13) {
+      const msg = 'Ingresa una cédula de 10 dígitos o un RUC de 13 dígitos para consultar el SRI.';
+      setSriError(msg);
+      if (!auto) toast.error(msg);
       return;
     }
+    lastLookupRef.current = digits;
     setSriLoading(true);
     setSriError('');
     try {
-      const { data } = await api.get(`/sri/ruc/${ruc}`);
-      setSriInfo(data);
+      const { data } = await api.get(`/sri/identificacion/${digits}`);
+      const tipo = data.tipoIdentificacion || (digits.length === 10 ? '05' : '04');
+      const identificacion =
+        data.identificacion ||
+        (tipo === '05' ? String(data.ruc || digits).slice(0, 10) : data.ruc || digits);
+      setSriInfo({ ...data, identificacion, tipoIdentificacion: tipo });
       setForm((p) => ({
         ...p,
-        taxType: '04',
-        taxId: data.ruc || ruc,
+        taxType: tipo,
+        taxId: identificacion,
         name: data.razonSocial || p.name,
         tradeName: data.nombreComercial || p.tradeName || '',
         address: p.address?.trim() ? p.address : (data.direccion || ''),
@@ -108,9 +128,24 @@ export default function ContactPicker({
     } catch (err) {
       const msg = errorMessage(err);
       setSriError(msg);
-      toast.error(msg);
+      if (!auto) toast.error(msg);
     } finally {
       setSriLoading(false);
+    }
+  };
+
+  const handleTaxIdChange = (value) => {
+    const digits = onlyDigits(value).slice(0, 13);
+    clearTimeout(autoTimerRef.current);
+    lastLookupRef.current = '';
+    setForm((p) => ({ ...p, taxId: digits }));
+    setSriInfo(null);
+    setSriError('');
+    if (digits.length === 10 || digits.length === 13) {
+      autoTimerRef.current = setTimeout(() => {
+        if (lastLookupRef.current === digits) return;
+        lookupSriIdentification(digits, { auto: true });
+      }, 450);
     }
   };
 
@@ -200,7 +235,16 @@ export default function ContactPicker({
               </Select>
             </Field>
             <Field label="Tipo de identificación" hint="RUC para empresas, cédula para personas naturales, consumidor final para ventas sin identificación.">
-              <Select value={form.taxType} onChange={(e) => setForm((p) => ({ ...p, taxType: e.target.value }))}>
+              <Select
+                value={form.taxType}
+                onChange={(e) => {
+                  clearTimeout(autoTimerRef.current);
+                  lastLookupRef.current = '';
+                  setForm((p) => ({ ...p, taxType: e.target.value }));
+                  setSriInfo(null);
+                  setSriError('');
+                }}
+              >
                 {TAX_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
               </Select>
             </Field>
@@ -209,25 +253,28 @@ export default function ContactPicker({
               className="span-2"
               hint={
                 form.taxType === '04'
-                  ? 'Número de RUC (13 dígitos) sin guiones. Pulsa «Consultar SRI» para autocompletar razón social, nombre comercial y dirección.'
-                  : 'Número de cédula (10 dígitos) sin guiones.'
+                  ? 'Número de RUC (13 dígitos) sin guiones. Al escribirlo completo o pulsar «Consultar SRI» se autocompletan razón social, nombre comercial y dirección.'
+                  : form.taxType === '05'
+                    ? 'Número de cédula (10 dígitos) sin guiones. Al escribirlo completo o pulsar «Consultar SRI» se autocompletan los datos registrados en el SRI.'
+                    : 'Número de identificación sin guiones.'
               }
             >
               <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
                 <Input
                   value={form.taxId}
                   disabled={form.taxType === '07'}
-                  onChange={(e) => {
-                    setForm((p) => ({ ...p, taxId: onlyDigits(e.target.value).slice(0, 13) }));
-                    setSriInfo(null);
-                    setSriError('');
-                  }}
+                  onChange={(e) => handleTaxIdChange(e.target.value)}
                   inputMode="numeric"
                   placeholder={form.taxType === '04' ? '1314899178001' : '1712345678'}
                   style={{ flex: '1 1 160px' }}
                 />
-                {form.taxType === '04' && (
-                  <Button variant="secondary" icon={ShieldCheck} onClick={lookupRuc} loading={sriLoading}>
+                {(form.taxType === '04' || form.taxType === '05') && (
+                  <Button
+                    variant="secondary"
+                    icon={ShieldCheck}
+                    onClick={() => lookupSriIdentification()}
+                    loading={sriLoading}
+                  >
                     Consultar SRI
                   </Button>
                 )}
