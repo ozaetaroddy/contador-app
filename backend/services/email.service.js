@@ -625,23 +625,73 @@ async function sendPasswordResetEmail(user, resetToken, resetUrl) {
 }
 
 // ═══════════════════════════════════════════════════
-// Plantilla: factura autorizada por SRI
+// Plantilla: agradecimiento por compra + comprobantes (RIDE/XML)
 // ═══════════════════════════════════════════════════
-async function sendInvoiceAuthorizedEmail(invoice, company, ridePdfBuffer = null) {
-  if (!invoice?.contact?.email) {
-    return { success: false, skipped: true, reason: 'NO_EMAIL' };
+function buildInvoiceAttachments(invoice, { ridePdfBuffer = null, xmlFirmado = null } = {}) {
+  const attachments = [];
+  if (ridePdfBuffer) {
+    attachments.push({
+      filename: `RIDE-${invoice?.number || 'factura'}.pdf`,
+      content: ridePdfBuffer,
+      contentType: 'application/pdf',
+    });
+  }
+  if (xmlFirmado) {
+    attachments.push({
+      filename: `${invoice?.claveAcceso || invoice?.number || 'factura'}.xml`,
+      content: Buffer.isBuffer(xmlFirmado) ? xmlFirmado : Buffer.from(String(xmlFirmado), 'utf8'),
+      contentType: 'application/xml',
+    });
+  }
+  return attachments;
+}
+
+async function sendInvoiceThankYouEmail(invoice, company, options = {}) {
+  if (!invoice) {
+    log('warn', 'sendInvoiceThankYouEmail: factura faltante');
+    return { success: false, skipped: true, reason: 'MISSING_DATA' };
   }
 
-  const contactName = escapeHtml(invoice.contact.name || 'cliente');
+  const recipient = String(
+    invoice.contact?.email || invoice.buyerSnapshot?.email || ''
+  ).trim();
+  if (!recipient) {
+    log('warn', `Factura ${invoice.number || '—'} sin email de cliente`);
+    return { success: false, skipped: true, reason: 'NO_EMAIL' };
+  }
+  if (!isValidEmail(recipient)) {
+    log('warn', `Factura ${invoice.number || '—'} con email inválido: ${recipient}`);
+    return { success: false, skipped: true, reason: 'INVALID_EMAIL' };
+  }
+
+  const ridePdfBuffer = options.ridePdfBuffer || null;
+  const xmlFirmado = options.xmlFirmado || null;
+  const attachments = buildInvoiceAttachments(invoice, { ridePdfBuffer, xmlFirmado });
+  if (attachments.length === 0) {
+    log('warn', `Factura ${invoice.number || '—'} sin adjuntos para el correo`);
+    return { success: false, skipped: true, reason: 'NO_ATTACHMENTS' };
+  }
+
+  const contactName = invoice.contact?.name || invoice.buyerSnapshot?.name || 'cliente';
+  const safeContactName = escapeHtml(contactName);
+  const companyName = company?.nombreComercial || company?.razonSocial || CONFIG.fromName;
+  const safeCompanyName = escapeHtml(companyName);
   const invoiceNumber = escapeHtml(invoice.number || '—');
   const invoiceDate = formatDate(invoice.date);
   const total = money(invoice.total);
   const authorization = escapeHtml(invoice.numeroAutorizacion || '');
   const claveAcceso = escapeHtml(invoice.claveAcceso || '');
+  const isAuthorized = invoice.sriStatus === 'authorized' || Boolean(authorization);
+  const notes = invoice.notes ? escapeHtml(invoice.notes) : '';
+
+  const attachmentNames = [];
+  if (ridePdfBuffer) attachmentNames.push('el RIDE en PDF');
+  if (xmlFirmado) attachmentNames.push('el XML de la factura');
 
   const bodyHtml = `
-    <p>Estimado/a <strong>${contactName}</strong>,</p>
-    <p>Le informamos que su factura electrónica ha sido <strong>autorizada por el SRI</strong>.</p>
+    <p>Estimado/a <strong>${safeContactName}</strong>:</p>
+    <p>¡Gracias por su compra en <strong>${safeCompanyName}</strong>!</p>
+    <p>Adjuntamos ${escapeHtml(attachmentNames.join(' y '))} correspondiente${attachmentNames.length > 1 ? 's' : ''} a su factura${isAuthorized ? ' electrónica autorizada por el SRI' : ''}.</p>
     <table role="presentation" style="width:100%;border-collapse:collapse;margin:16px 0;">
       <tr>
         <td style="padding:8px 0;border-bottom:1px solid #e2e8f0;color:#64748b;">Número:</td>
@@ -668,42 +718,48 @@ async function sendInvoiceAuthorizedEmail(invoice, company, ridePdfBuffer = null
         </tr>
       ` : ''}
     </table>
-    ${ridePdfBuffer ? `<p>Adjuntamos el RIDE (representación impresa) en formato PDF.</p>` : ''}
-    <p>Puede verificar la autenticidad de este documento en <a href="https://www.sri.gob.ec" style="color:#2563eb;">www.sri.gob.ec</a>.</p>
+    ${notes ? `<p style="background:#f8fafc;border-left:4px solid #3b82f6;padding:12px 16px;margin:16px 0;"><strong>Notas:</strong><br>${notes.replace(/\n/g, '<br>')}</p>` : ''}
+    <p>Si tiene alguna pregunta sobre esta compra, puede responder a este correo.</p>
+    ${isAuthorized || claveAcceso ? `<p>Puede verificar la autenticidad de este documento en <a href="https://www.sri.gob.ec" style="color:#2563eb;">www.sri.gob.ec</a>.</p>` : ''}
   `;
 
   const html = wrapLayout({
-    title: 'Factura electrónica autorizada',
+    title: '¡Gracias por su compra!',
     bodyHtml,
     company,
   });
 
   const text = [
-    `Estimado/a ${invoice.contact.name || 'cliente'},`,
+    `Estimado/a ${contactName}:`,
     '',
-    `Su factura ${invoice.number || '—'} por ${total} fue autorizada por el SRI.`,
-    authorization ? `N° Autorización: ${invoice.numeroAutorizacion}` : '',
+    `¡Gracias por su compra en ${companyName}!`,
+    `Adjuntamos ${attachmentNames.join(' y ')} de su factura ${invoice.number || '—'} por ${total}, emitida el ${invoiceDate}.`,
+    authorization ? `N° Autorización SRI: ${invoice.numeroAutorizacion}` : '',
     claveAcceso ? `Clave de acceso: ${invoice.claveAcceso}` : '',
+    invoice.notes ? `Notas: ${invoice.notes}` : '',
     '',
-    `Verifique su validez en www.sri.gob.ec`,
+    'Si tiene alguna pregunta sobre esta compra, puede responder a este correo.',
+    isAuthorized || claveAcceso ? 'Verifique la validez de este documento en www.sri.gob.ec' : '',
     '',
     company?.razonSocial ? `${company.razonSocial} · RUC: ${company.ruc || ''}` : '',
     `Generado por ${CONFIG.appName} · Creado por ${CONFIG.appDeveloper} · RUC: ${CONFIG.appDeveloperRUC} · ${CONFIG.appCompany} · ${CONFIG.appYear}`,
   ].filter(Boolean).join('\n');
 
   return await sendEmail({
-    to: invoice.contact.email,
-    subject: `Factura electrónica ${invoice.number || ''} autorizada`.trim(),
+    to: recipient,
+    subject: `¡Gracias por su compra! Factura ${invoice.number || ''}`.trim(),
     html,
     text,
     replyTo: company?.email || CONFIG.replyTo,
-    fromName: company?.nombreComercial || company?.razonSocial || CONFIG.fromName,
-    attachments: ridePdfBuffer ? [{
-      filename: `RIDE-${invoice.number || 'factura'}.pdf`,
-      content: ridePdfBuffer,
-      contentType: 'application/pdf',
-    }] : [],
+    fromName: companyName,
+    attachments,
   });
+}
+
+// Compatibilidad con el nombre anterior: envía los comprobantes disponibles
+// con el mensaje de agradecimiento por la compra.
+async function sendInvoiceAuthorizedEmail(invoice, company, ridePdfBuffer = null) {
+  return sendInvoiceThankYouEmail(invoice, company, { ridePdfBuffer, xmlFirmado: null });
 }
 
 // ═══════════════════════════════════════════════════
@@ -749,6 +805,7 @@ module.exports = {
   sendWelcomeEmail,
   sendPasswordResetEmail,
   sendInvoiceAuthorizedEmail,
+  sendInvoiceThankYouEmail,
   testConnection,
   closeTransporter,
   // Utilidades expuestas para testing

@@ -38,6 +38,18 @@ const RENT_CODES = [
   { value: '342', label: '342 – Otros servicios' },
 ];
 
+const inferTaxTypeByLength = (digits, currentType) => {
+  if (currentType !== '04' && currentType !== '05') return currentType;
+  if (digits.length === 10) return '05';
+  if (digits.length === 13) return '04';
+  return currentType;
+};
+
+const allowsManualSriFallback = (err) => {
+  const code = err?.response?.data?.code;
+  return !['INVALID_CEDULA', 'INVALID_RUC', 'INVALID_IDENTIFICACION'].includes(code);
+};
+
 const emptyForm = (overrides = {}) => ({
   name: '',
   type: 'client',
@@ -131,6 +143,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
   const [sriLoading, setSriLoading] = useState(false);
   const [sriData, setSriData] = useState(null);
   const [sriError, setSriError] = useState('');
+  const [sriManual, setSriManual] = useState(false);
   const [restored, setRestored] = useState(false);
   const [restoredAt, setRestoredAt] = useState(0);
   const autoTimerRef = useRef(null);
@@ -149,6 +162,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     setTaxCheck(null);
     setSriData(null);
     setSriError('');
+    setSriManual(false);
     draft.revive();
     if (contact?._id) {
       setForm(fromContact(contact));
@@ -192,6 +206,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     setTaxCheck(null);
     setSriData(null);
     setSriError('');
+    setSriManual(false);
   };
 
   const set = (key, value) => setForm((p) => ({ ...p, [key]: value }));
@@ -221,12 +236,14 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     if (digits.length !== 10 && digits.length !== 13) {
       const msg = 'Ingresa una cédula de 10 dígitos o un RUC de 13 dígitos para consultar el SRI.';
       setSriError(msg);
+      setSriManual(false);
       if (!auto) toast.error(msg);
       return;
     }
     lastLookupRef.current = digits;
     setSriLoading(true);
     setSriError('');
+    setSriManual(false);
     try {
       const { data } = await api.get(`/sri/identificacion/${digits}`);
       const tipo = data.tipoIdentificacion || (digits.length === 10 ? '05' : '04');
@@ -234,6 +251,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
         data.identificacion ||
         (tipo === '05' ? String(data.ruc || digits).slice(0, 10) : data.ruc || digits);
       setSriData({ ...data, identificacion, tipoIdentificacion: tipo });
+      setSriManual(false);
       setTaxCheck({ valid: true, normalized: identificacion });
       setForm((p) => ({
         ...p,
@@ -257,8 +275,19 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
       toast.success(`Datos de "${data.razonSocial}" cargados desde el SRI.`);
     } catch (err) {
       const msg = errorMessage(err);
+      const manual = allowsManualSriFallback(err);
       setSriError(msg);
-      if (!auto) toast.error(msg);
+      setSriManual(manual);
+      setSriData(null);
+      setTaxCheck(null);
+      // Aunque la consulta SRI falle, inferimos el tipo por longitud para
+      // permitir guardar el contacto manualmente con la identificación correcta.
+      setForm((p) => {
+        const inferred = inferTaxTypeByLength(digits, p.taxType);
+        if (inferred === p.taxType) return p;
+        return { ...p, taxType: inferred };
+      });
+      if (!auto) toast.error(manual ? `${msg} Puedes registrarlo manualmente.` : msg);
     } finally {
       setSriLoading(false);
     }
@@ -268,10 +297,15 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     const digits = onlyDigits(e.target.value).slice(0, 13);
     clearTimeout(autoTimerRef.current);
     lastLookupRef.current = '';
-    set('taxId', digits);
+    setForm((p) => ({
+      ...p,
+      taxId: digits,
+      taxType: inferTaxTypeByLength(digits, p.taxType),
+    }));
     setTaxCheck(null);
     setSriData(null);
     setSriError('');
+    setSriManual(false);
     if (digits.length === 10 || digits.length === 13) {
       autoTimerRef.current = setTimeout(() => {
         if (lastLookupRef.current === digits) return;
@@ -300,11 +334,13 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
     }
 
     const hasStructured = Object.values(form.structuredAddress).some((v) => String(v).trim());
+    const taxDigits = onlyDigits(form.taxId);
+    const effectiveTaxType = inferTaxTypeByLength(taxDigits, form.taxType);
     const payload = {
       name: form.name.trim(),
       type: form.type,
-      taxType: form.taxType,
-      taxId: form.taxType === '07' ? '9999999999999' : onlyDigits(form.taxId),
+      taxType: effectiveTaxType,
+      taxId: effectiveTaxType === '07' ? '9999999999999' : taxDigits,
       tradeName: form.tradeName.trim(),
       email: form.email.trim(),
       phone: form.phone.trim(),
@@ -396,6 +432,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
                 setTaxCheck(null);
                 setSriData(null);
                 setSriError('');
+                setSriManual(false);
               }}
             >
               {TAX_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
@@ -448,7 +485,12 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
           )}
           {sriError && (
             <div className="span-2">
-              <Alert tone="danger">{sriError}</Alert>
+              <Alert tone={sriManual ? 'warning' : 'danger'}>
+                {sriError}
+                {sriManual
+                  ? ' Puedes registrar el contacto manualmente completando los datos; el tipo de identificación se ajustó automáticamente según los dígitos.'
+                  : ''}
+              </Alert>
             </div>
           )}
           {sriData && (
@@ -464,7 +506,7 @@ export default function ContactFormModal({ open, onClose, contact, defaultType =
               </Alert>
             </div>
           )}
-          <Field label="Correo electrónico" optional hint="Se usa para enviar facturas, RIDE y XML. Debe tener formato de correo válido.">
+          <Field label="Correo electrónico" optional hint="Si lo registras, al facturar se enviará automáticamente un correo de agradecimiento con el RIDE y el XML de la factura. Debe tener formato de correo válido.">
             <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} maxLength={200} />
           </Field>
           <Field label="Teléfono" optional hint="Teléfono fijo o convencional del contacto.">

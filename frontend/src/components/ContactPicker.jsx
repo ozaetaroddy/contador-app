@@ -4,7 +4,19 @@ import { useToast } from '../context/ToastContext';
 import { ShieldCheck } from 'lucide-react';
 import { Alert, Button, Field, Input, Modal, Select } from './ui';
 import { SearchableSelect } from './shared';
-import { CONTACT_TYPES, TAX_TYPES, onlyDigits } from '../lib/format';
+import { CONTACT_TYPES, TAX_TYPES, isEmail, onlyDigits } from '../lib/format';
+
+const inferTaxTypeByLength = (digits, currentType) => {
+  if (currentType !== '04' && currentType !== '05') return currentType;
+  if (digits.length === 10) return '05';
+  if (digits.length === 13) return '04';
+  return currentType;
+};
+
+const allowsManualSriFallback = (err) => {
+  const code = err?.response?.data?.code;
+  return !['INVALID_CEDULA', 'INVALID_RUC', 'INVALID_IDENTIFICACION'].includes(code);
+};
 
 export default function ContactPicker({
   value,
@@ -23,6 +35,7 @@ export default function ContactPicker({
   const [sriLoading, setSriLoading] = useState(false);
   const [sriInfo, setSriInfo] = useState(null);
   const [sriError, setSriError] = useState('');
+  const [sriManual, setSriManual] = useState(false);
   const [formError, setFormError] = useState('');
   const autoTimerRef = useRef(null);
   const lastLookupRef = useRef('');
@@ -90,6 +103,7 @@ export default function ContactPicker({
     setFormError('');
     setSriInfo(null);
     setSriError('');
+    setSriManual(false);
     setQuickOpen(true);
   };
 
@@ -99,12 +113,14 @@ export default function ContactPicker({
     if (digits.length !== 10 && digits.length !== 13) {
       const msg = 'Ingresa una cédula de 10 dígitos o un RUC de 13 dígitos para consultar el SRI.';
       setSriError(msg);
+      setSriManual(false);
       if (!auto) toast.error(msg);
       return;
     }
     lastLookupRef.current = digits;
     setSriLoading(true);
     setSriError('');
+    setSriManual(false);
     try {
       const { data } = await api.get(`/sri/identificacion/${digits}`);
       const tipo = data.tipoIdentificacion || (digits.length === 10 ? '05' : '04');
@@ -112,6 +128,7 @@ export default function ContactPicker({
         data.identificacion ||
         (tipo === '05' ? String(data.ruc || digits).slice(0, 10) : data.ruc || digits);
       setSriInfo({ ...data, identificacion, tipoIdentificacion: tipo });
+      setSriManual(false);
       setForm((p) => ({
         ...p,
         taxType: tipo,
@@ -127,8 +144,16 @@ export default function ContactPicker({
       toast.success(`Datos de "${data.razonSocial}" cargados desde el SRI.`);
     } catch (err) {
       const msg = errorMessage(err);
+      const manual = allowsManualSriFallback(err);
       setSriError(msg);
-      if (!auto) toast.error(msg);
+      setSriManual(manual);
+      setSriInfo(null);
+      setForm((p) => {
+        const inferred = inferTaxTypeByLength(digits, p.taxType);
+        if (inferred === p.taxType) return p;
+        return { ...p, taxType: inferred };
+      });
+      if (!auto) toast.error(manual ? `${msg} Puedes registrarlo manualmente.` : msg);
     } finally {
       setSriLoading(false);
     }
@@ -138,9 +163,14 @@ export default function ContactPicker({
     const digits = onlyDigits(value).slice(0, 13);
     clearTimeout(autoTimerRef.current);
     lastLookupRef.current = '';
-    setForm((p) => ({ ...p, taxId: digits }));
+    setForm((p) => ({
+      ...p,
+      taxId: digits,
+      taxType: inferTaxTypeByLength(digits, p.taxType),
+    }));
     setSriInfo(null);
     setSriError('');
+    setSriManual(false);
     if (digits.length === 10 || digits.length === 13) {
       autoTimerRef.current = setTimeout(() => {
         if (lastLookupRef.current === digits) return;
@@ -156,13 +186,19 @@ export default function ContactPicker({
       setFormError('Ingresa el nombre o razón social del contacto.');
       return;
     }
+    if (form.email.trim() && !isEmail(form.email)) {
+      setFormError('El correo electrónico no tiene un formato válido.');
+      return;
+    }
     setSaving(true);
     try {
+      const taxDigits = onlyDigits(form.taxId);
+      const effectiveTaxType = inferTaxTypeByLength(taxDigits, form.taxType);
       const payload = {
         name: form.name.trim(),
         type: form.type,
-        taxType: form.taxType,
-        taxId: form.taxType === '07' ? '9999999999999' : onlyDigits(form.taxId),
+        taxType: effectiveTaxType,
+        taxId: effectiveTaxType === '07' ? '9999999999999' : taxDigits,
         tradeName: (form.tradeName || '').trim(),
         address: (form.address || '').trim(),
         email: form.email.trim(),
@@ -215,7 +251,14 @@ export default function ContactPicker({
       >
         <form id="quick-contact-form" onSubmit={submitQuick} noValidate>
           {formError && <Alert tone="danger" style={{ marginBottom: 12 }}>{formError}</Alert>}
-          {sriError && <Alert tone="danger" style={{ marginBottom: 12 }}>{sriError}</Alert>}
+          {sriError && (
+            <Alert tone={sriManual ? 'warning' : 'danger'} style={{ marginBottom: 12 }}>
+              {sriError}
+              {sriManual
+                ? ' Puedes registrar el contacto manualmente completando los datos; el tipo de identificación se ajustó automáticamente según los dígitos.'
+                : ''}
+            </Alert>
+          )}
           {sriInfo && (
             <Alert tone={sriInfo.estado === 'ACTIVO' ? 'success' : 'warning'} style={{ marginBottom: 12 }}>
               <strong>{sriInfo.razonSocial}</strong>
@@ -243,6 +286,7 @@ export default function ContactPicker({
                   setForm((p) => ({ ...p, taxType: e.target.value }));
                   setSriInfo(null);
                   setSriError('');
+                  setSriManual(false);
                 }}
               >
                 {TAX_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
@@ -280,7 +324,7 @@ export default function ContactPicker({
                 )}
               </div>
             </Field>
-            <Field label="Correo" hint="Se usa para enviar el RIDE o XML; es opcional.">
+            <Field label="Correo" hint="Si lo registras, al facturar se enviará automáticamente un correo de agradecimiento con el RIDE y el XML. Es opcional.">
               <Input type="email" value={form.email} onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))} />
             </Field>
             <Field label="Teléfono" hint="Teléfono de contacto opcional.">

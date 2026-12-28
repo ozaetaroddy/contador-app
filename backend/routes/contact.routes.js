@@ -98,6 +98,21 @@ const createSchema = Joi.object({
 const updateSchema = Joi.object(baseSchema).min(1);
 
 // ─── Helpers locales ─────────────────────────────────
+// Ajusta el tipo de identificación según la longitud cuando el usuario
+// registra manualmente un contacto: 10 dígitos → cédula (05), 13 → RUC (04).
+// Así no se bloquea el guardado si la consulta al SRI no devolvió datos.
+const normalizeTaxIdentification = (payload, fallbackTaxType = null) => {
+  if (!payload || payload.taxId === undefined || payload.taxId === null) return payload;
+  const effectiveType = payload.taxType || fallbackTaxType;
+  if (effectiveType !== '04' && effectiveType !== '05') return payload;
+  const digits = String(payload.taxId).replace(/\D/g, '');
+  if (digits.length !== 10 && digits.length !== 13) return payload;
+  const inferred = digits.length === 10 ? '05' : '04';
+  if (inferred !== effectiveType) payload.taxType = inferred;
+  payload.taxId = digits;
+  return payload;
+};
+
 const recalcStats = async (contactId, companyId) => {
   const [sales, purchases] = await Promise.all([
     Invoice.aggregate([
@@ -284,6 +299,8 @@ router.post(
       if (value.isRimpe && value.retentionRate > 0) {
         value.retentionRate = 0; // RIMPE no retiene renta
       }
+
+      normalizeTaxIdentification(value);
 
       // 🔧 FIX 12: verificar duplicado por taxId con mensaje claro
       if (value.taxId && value.taxId.trim()) {
@@ -600,6 +617,8 @@ router.put(
       if (value.isRimpe === true && value.retentionRate > 0) {
         value.retentionRate = 0;
       }
+
+      normalizeTaxIdentification(value, contact.taxType);
 
       // Verificar taxId duplicado si cambia
       if (value.taxId && value.taxId !== contact.taxId) {

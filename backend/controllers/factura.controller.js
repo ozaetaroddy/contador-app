@@ -10,6 +10,8 @@ const {
 const Company = require('../models/Company');
 const Invoice = require('../models/Invoice');
 const Retention = require('../models/Retention');
+const emailService = require('../services/email.service');
+const { generateRide } = require('../services/ride.service');
 const {
   buildTaxTotalsFromItems,
   getIvaCodigoPorcentaje,
@@ -171,6 +173,74 @@ const buildFacturaPayloadFromInvoice = (invoice) => {
   };
 };
 
+// ─── Correo de agradecimiento al cliente ────────────
+// Se envía en segundo plano al emitir una factura de venta para no demorar
+// ni bloquear la emisión si el SMTP falla o no está configurado.
+const pendingEmailTasks = new Set();
+
+async function notifyInvoiceThankYouEmail(invoice, company) {
+  if (!invoice || invoice.type !== 'sale') return null;
+  if (invoice.emailSentAt) {
+    return { success: false, skipped: true, reason: 'ALREADY_SENT' };
+  }
+  const recipient = invoice.contact?.email || invoice.buyerSnapshot?.email;
+  if (!recipient) {
+    return { success: false, skipped: true, reason: 'NO_EMAIL' };
+  }
+
+  let ridePdfBuffer = null;
+  try {
+    ridePdfBuffer = await generateRide(invoice, company);
+  } catch (err) {
+    log('warn', `No se pudo generar el RIDE para el correo de ${invoice.number}: ${err.message}`);
+  }
+
+  let xmlFirmado = invoice.xmlFirmado || null;
+  if (!xmlFirmado) {
+    try {
+      const fresh = await Invoice.findById(invoice._id).select('+xmlFirmado').lean();
+      xmlFirmado = fresh?.xmlFirmado || null;
+    } catch (err) {
+      log('warn', `No se pudo leer el XML para el correo de ${invoice.number}: ${err.message}`);
+    }
+  }
+
+  const result = await emailService.sendInvoiceThankYouEmail(invoice, company, {
+    ridePdfBuffer,
+    xmlFirmado,
+  });
+
+  if (result?.success) {
+    const sentAt = new Date();
+    await Invoice.updateOne({ _id: invoice._id }, { $set: { emailSentAt: sentAt } });
+    invoice.emailSentAt = sentAt;
+  }
+  return result;
+}
+
+function scheduleInvoiceThankYouEmail(invoice, company) {
+  if (!invoice || invoice.type !== 'sale') return null;
+  const task = notifyInvoiceThankYouEmail(invoice, company)
+    .then((result) => {
+      const recipient = invoice.contact?.email || invoice.buyerSnapshot?.email;
+      if (result?.success) {
+        log('info', `[${shortId(invoice._id)}] Correo de agradecimiento enviado a ${recipient} (${invoice.number})`);
+      } else if (result && !result.skipped) {
+        log('warn', `[${shortId(invoice._id)}] No se pudo enviar el correo de agradecimiento de ${invoice.number}: ${result.error || result.reason || 'error desconocido'}`);
+      } else if (result?.reason && !['NO_EMAIL', 'ALREADY_SENT'].includes(result.reason)) {
+        log('warn', `[${shortId(invoice._id)}] Correo de agradecimiento omitido para ${invoice.number}: ${result.reason}`);
+      }
+      return result;
+    })
+    .catch((err) => {
+      log('warn', `[${shortId(invoice._id)}] Error enviando correo de agradecimiento de ${invoice.number}: ${err.message}`);
+      return { success: false, skipped: false, error: err.message };
+    });
+  pendingEmailTasks.add(task);
+  task.finally(() => pendingEmailTasks.delete(task));
+  return task;
+}
+
 // ─── POST /api/facturas/emitir ──────────────────────
 exports.emitir = async (req, res, next) => {
   let invoice = null;
@@ -261,6 +331,7 @@ exports.emitir = async (req, res, next) => {
         if (info.claveAcceso) invoice.claveAcceso = info.claveAcceso;
         if (info.xmlFirmado) invoice.xmlFirmado = info.xmlFirmado;
         await invoice.save();
+        scheduleInvoiceThankYouEmail(invoice, company);
       }
       return res.status(info.status).json({
         message: info.message,
@@ -289,6 +360,7 @@ exports.emitir = async (req, res, next) => {
       }
       invoice.updatedBy = req.user._id;
       await invoice.save();
+      scheduleInvoiceThankYouEmail(invoice, company);
     }
 
     log(
