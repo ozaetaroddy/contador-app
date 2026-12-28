@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
+import './refined.css';
 
 if (typeof document !== 'undefined' && typeof document.startViewTransition !== 'function') {
   document.documentElement.classList.add('no-view-transition');

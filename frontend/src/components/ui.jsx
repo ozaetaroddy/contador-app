@@ -520,10 +520,10 @@ export function ConfirmModal({
   );
 }
 
-export function StatCard({ label, value, icon: Icon, tone = 'blue', meta, onClick }) {
+export function StatCard({ label, value, icon: Icon, tone = 'blue', meta, onClick, featured = false }) {
   return (
     <div
-      className="stat-card"
+      className={cn('stat-card', `tone-${tone}`, featured && 'is-featured')}
       onClick={onClick}
       style={onClick ? { cursor: 'pointer' } : undefined}
       role={onClick ? 'button' : undefined}

@@ -1,6 +1,16 @@
 import React from 'react';
-import { BarChart3, ShieldCheck, Zap, CloudOff, CheckCircle2, Moon, Sun } from 'lucide-react';
+import {
+  BarChart3, ShieldCheck, Zap, CloudOff, CheckCircle2, Moon, Sun, FileCheck2,
+} from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
+
+const FEATURES = [
+  'Facturas, notas de crédito y débito, guías de remisión y retenciones.',
+  'Integración directa con el SRI y RIDE listos para descargar.',
+  'Conciliación bancaria, inventario y reportes tributarios.',
+];
+
+const BARS = [38, 54, 46, 72, 62, 84, 96];
 
 export default function AuthShell({ children, title, subtitle }) {
   const { theme, toggleTheme } = useTheme();
@@ -16,37 +26,59 @@ export default function AuthShell({ children, title, subtitle }) {
       >
         {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
       </button>
+
       <section className="auth-hero">
         <div className="auth-hero-brand">
-          <span
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 10,
-              background: 'rgba(255,255,255,0.16)',
-              display: 'grid',
-              placeItems: 'center',
-            }}
-          >
+          <span className="auth-hero-logo">
             <BarChart3 size={19} />
           </span>
-          ContadorApp
+          <span>ContadorApp</span>
+          <span className="auth-hero-tag">SRI Ecuador</span>
         </div>
 
         <div className="auth-hero-content">
+          <span className="auth-eyebrow">Suite contable · Ecuador</span>
           <h1>Contabilidad ecuatoriana, simple y completa.</h1>
           <p>
             Facturación electrónica, SRI, inventario, bancos y estados financieros
             en un solo lugar. Diseñado para contadores que quieren trabajar rápido y sin fricción.
           </p>
-          <div className="mt-24 col" style={{ gap: 10, color: 'rgba(255,255,255,0.86)', fontSize: 13.5 }}>
-            {[
-              'Facturas, notas de crédito y débito, guías de remisión y retenciones.',
-              'Integración directa con el SRI y RIDE listos para descargar.',
-              'Conciliación bancaria, inventario y reportes tributarios.',
-            ].map((line) => (
-              <div key={line} className="row top" style={{ gap: 8 }}>
-                <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+
+          <div className="auth-hero-preview" aria-hidden="true">
+            <div className="auth-preview-top">
+              <div>
+                <span className="auth-preview-label">Factura electrónica</span>
+                <strong>001-001-000000042</strong>
+              </div>
+              <span className="auth-preview-badge">
+                <FileCheck2 size={13} /> Autorizada SRI
+              </span>
+            </div>
+            <div className="auth-preview-main">
+              <div>
+                <span className="auth-preview-label">Ventas del mes</span>
+                <div className="auth-preview-amount">$12,480<small>.00</small></div>
+              </div>
+              <div className="auth-preview-bars">
+                {BARS.map((height, index) => (
+                  <span
+                    key={index}
+                    style={{ height: `${height}%` }}
+                    className={index === BARS.length - 1 ? 'is-active' : undefined}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="auth-preview-foot">
+              <span><i /> RIDE y XML listos</span>
+              <span>Actualizado hoy</span>
+            </div>
+          </div>
+
+          <div className="auth-hero-features">
+            {FEATURES.map((line) => (
+              <div key={line}>
+                <CheckCircle2 size={15} />
                 <span>{line}</span>
               </div>
             ))}

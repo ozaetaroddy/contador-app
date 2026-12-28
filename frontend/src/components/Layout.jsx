@@ -151,9 +151,11 @@ export default function Layout() {
     }
   };
 
-  const title = PAGE_TITLES.find(([prefix]) =>
-    prefix.endsWith('/') ? location.pathname.startsWith(prefix) : location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)
-  )?.[1] || 'ContadorApp';
+  const title = location.pathname === '/'
+    ? 'Inicio'
+    : (PAGE_TITLES.find(([prefix]) =>
+      prefix.endsWith('/') ? location.pathname.startsWith(prefix) : location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)
+    )?.[1] || 'ContadorApp');
 
   const handleNavClick = (event, to) => {
     if (event.defaultPrevented) return;
@@ -221,7 +223,7 @@ export default function Layout() {
           </button>
         )}
 
-        <nav className="sidebar-nav">
+        <nav className="sidebar-nav" aria-label="Navegación principal">
           {NAV_GROUPS.map((group) => (
             <div className="nav-group" key={group.label}>
               <div className="nav-group-label">{group.label}</div>
@@ -269,7 +271,14 @@ export default function Layout() {
             >
               <Menu size={19} />
             </button>
-            <span className="topbar-title">{title}</span>
+            <div className="topbar-heading">
+              {activeCompany && (
+                <span className="topbar-eyebrow">
+                  {activeCompany.nombreComercial || activeCompany.razonSocial}
+                </span>
+              )}
+              <span className="topbar-title">{title}</span>
+            </div>
           </div>
           <div className="topbar-actions">
             <button
@@ -348,17 +357,8 @@ export default function Layout() {
                         <button
                           key={n._id}
                           type="button"
+                          className={`notif-item${n.read ? '' : ' unread'}`}
                           onClick={() => markRead(n)}
-                          style={{
-                            display: 'block',
-                            width: '100%',
-                            textAlign: 'left',
-                            border: 0,
-                            borderBottom: '1px solid var(--border)',
-                            background: n.read ? 'transparent' : 'var(--accent-soft)',
-                            padding: '11px 16px',
-                            cursor: n.read ? 'default' : 'pointer',
-                          }}
                         >
                           <div className="row between top">
                             <strong style={{ fontSize: 12.5 }}>{n.title || 'Notificación'}</strong>

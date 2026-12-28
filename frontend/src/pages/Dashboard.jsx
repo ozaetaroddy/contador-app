@@ -177,7 +177,8 @@ export default function Dashboard() {
               label="Ventas del período"
               value={money(sales.total)}
               icon={TrendingUp}
-              tone="green"
+              tone="blue"
+              featured
               meta={<><FileText size={12} /> {plural(sales.count, 'factura', 'facturas')} · ticket promedio {money(sales.avgTicket)}</>}
               onClick={() => navigate('/facturas')}
             />
