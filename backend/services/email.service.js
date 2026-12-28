@@ -3,16 +3,48 @@ const nodemailer = require('nodemailer');
 // ═══════════════════════════════════════════════════
 // Configuración
 // ═══════════════════════════════════════════════════
+const firstEnv = (...names) => names
+  .map((name) => process.env[name])
+  .find((value) => typeof value === 'string' && value.trim() !== '');
+
+const smtpUser = firstEnv('SMTP_USER', 'SMTP_USERNAME', 'BREVO_SMTP_USER', 'BREVO_SMTP_LOGIN');
+const smtpPass = firstEnv('SMTP_PASS', 'SMTP_PASSWORD', 'BREVO_SMTP_PASS', 'BREVO_SMTP_KEY');
+const smtpHost = firstEnv('SMTP_HOST', 'MAIL_HOST');
+const smtpPortRaw = firstEnv('SMTP_PORT', 'MAIL_PORT');
+const smtpFromEmail = firstEnv(
+  'SMTP_FROM_EMAIL',
+  'SMTP_FROM',
+  'MAIL_FROM',
+  'EMAIL_FROM',
+  'BREVO_FROM_EMAIL',
+  smtpUser
+);
+const looksLikeBrevo =
+  Boolean(
+    process.env.BREVO_SMTP_USER ||
+    process.env.BREVO_SMTP_PASS ||
+    process.env.BREVO_SMTP_KEY ||
+    process.env.BREVO_API_KEY ||
+    process.env.BREVO_FROM_EMAIL
+  ) ||
+  /@smtp-brevo\.com$/i.test(smtpUser || '') ||
+  /brevo/i.test(smtpHost || '');
+const resolvedHost = smtpHost || (looksLikeBrevo ? 'smtp-relay.brevo.com' : 'smtp.gmail.com');
+const resolvedPort = parseInt(smtpPortRaw || (looksLikeBrevo ? '2525' : '587'), 10);
+const isRender = Boolean(
+  process.env.RENDER || process.env.RENDER_SERVICE_ID || process.env.RENDER_EXTERNAL_URL
+);
+
 const CONFIG = {
-  host: process.env.SMTP_HOST || 'smtp.gmail.com',
-  port: parseInt(process.env.SMTP_PORT || '587', 10),
+  host: resolvedHost,
+  port: resolvedPort,
   // 🔧 FIX 9: secure debe ser true si port === 465 (SMTPS)
-  secure: (process.env.SMTP_SECURE === 'true') || parseInt(process.env.SMTP_PORT || '587', 10) === 465,
-  user: process.env.SMTP_USER,
-  pass: process.env.SMTP_PASS,
-  fromName: process.env.SMTP_FROM_NAME || 'ContadorApp',
-  fromEmail: process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER,
-  replyTo: process.env.SMTP_REPLY_TO || process.env.SMTP_USER,
+  secure: (process.env.SMTP_SECURE === 'true') || resolvedPort === 465,
+  user: smtpUser,
+  pass: smtpPass,
+  fromName: firstEnv('SMTP_FROM_NAME', 'MAIL_FROM_NAME') || 'ContadorApp',
+  fromEmail: smtpFromEmail,
+  replyTo: firstEnv('SMTP_REPLY_TO', 'MAIL_REPLY_TO', 'SMTP_USER', 'SMTP_USERNAME', 'BREVO_SMTP_USER', 'BREVO_SMTP_LOGIN'),
   // 🔧 FIX 12: timeouts cortos para no colgar la ejecución del cron
   connectionTimeout: parseInt(process.env.SMTP_CONNECTION_TIMEOUT || '10000', 10),
   greetingTimeout: parseInt(process.env.SMTP_GREETING_TIMEOUT || '10000', 10),
@@ -45,6 +77,25 @@ const isConfigured = () => Boolean(CONFIG.user && CONFIG.pass);
 
 if (!isConfigured()) {
   log('warn', 'SMTP no configurado. Los emails no se enviarán (falta SMTP_USER o SMTP_PASS).');
+} else {
+  // En Render los servicios gratuitos bloquean los puertos SMTP 25, 465 y 587.
+  // Brevo permite el puerto 2525 con STARTTLS, así que lo usamos como fallback.
+  const isBrevoHost = /brevo/i.test(CONFIG.host || '');
+  if (isRender && isBrevoHost && (CONFIG.port === 465 || CONFIG.port === 587)) {
+    log('warn', `Render bloquea el puerto SMTP ${CONFIG.port}; usando el puerto 2525 de Brevo.`);
+    CONFIG.port = 2525;
+    CONFIG.secure = false;
+  }
+  log(
+    'info',
+    `SMTP configurado: host=${CONFIG.host} port=${CONFIG.port} secure=${CONFIG.secure} from=${CONFIG.fromEmail || '(vacío)'}`
+  );
+  if (/@smtp-brevo\.com$/i.test(CONFIG.fromEmail || '')) {
+    log(
+      'warn',
+      'Brevo requiere un remitente verificado: define SMTP_FROM_EMAIL con un correo o dominio autenticado en Brevo.'
+    );
+  }
 }
 
 // ─── Transporter (singleton) ─────────────────────────
