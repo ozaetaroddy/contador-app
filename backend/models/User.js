@@ -1,5 +1,10 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const {
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  validatePasswordStrength,
+} = require('../utils/password');
 
 // ─── Constantes ──────────────────────────────────────
 const BCRYPT_ROUNDS = 12;                 // 10 → 12 (mejor seguridad en 2026)
@@ -86,7 +91,13 @@ const userSchema = new mongoose.Schema(
     password: {
       type: String,
       required: [true, 'La contraseña es obligatoria'],
-      minlength: [8, 'La contraseña debe tener al menos 8 caracteres'],
+      minlength: [PASSWORD_MIN_LENGTH, `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`],
+      maxlength: [PASSWORD_MAX_LENGTH, `La contraseña no puede superar los ${PASSWORD_MAX_LENGTH} caracteres`],
+      validate: {
+        validator: (value) => validatePasswordStrength(value) === null,
+        message:
+          'La contraseña debe incluir al menos una letra mayúscula, una minúscula, un número y un símbolo',
+      },
       select: false,
     },
     passwordChangedAt: { type: Date, select: false }, // para invalidar JWT
@@ -160,26 +171,26 @@ userSchema.index({ ruc: 1 }, { unique: true, sparse: true });
 /**
  * Pre-save: hashear contraseña y actualizar passwordChangedAt.
  */
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
+userSchema.pre('save', async function () {
+  if (!this.isModified('password')) return;
   try {
     const salt = await bcrypt.genSalt(BCRYPT_ROUNDS);
     this.password = await bcrypt.hash(this.password, salt);
     // Marca el momento real del cambio. La validación de tokens usa una
     // tolerancia de 1s para permitir el token emitido inmediatamente después.
     this.passwordChangedAt = new Date();
-    next();
+    return;
   } catch (error) {
-    next(error);
+    throw error;
   }
 });
 
 /**
  * Pre-save: sanitizar email.
  */
-userSchema.pre('save', function (next) {
+userSchema.pre('save', function () {
   if (this.email) this.email = this.email.toLowerCase().trim();
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────
@@ -201,8 +212,9 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
  * El `save()` posterior hashea el nuevo valor.
  */
 userSchema.methods.changePassword = function (newPassword) {
-  if (!newPassword || newPassword.length < 8) {
-    throw new Error('La contraseña debe tener al menos 8 caracteres');
+  const passwordError = validatePasswordStrength(newPassword);
+  if (passwordError) {
+    throw new Error(passwordError);
   }
   this.password = newPassword;
   this.failedLoginAttempts = 0;

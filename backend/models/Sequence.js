@@ -103,7 +103,7 @@ sequenceSchema.index({ company: 1, lastUsedAt: -1 });
 /**
  * Pre-validate: normalizar y validar coherencia.
  */
-sequenceSchema.pre('validate', function (next) {
+sequenceSchema.pre('validate', function () {
   // 1. Normalizar formato de establecimiento/puntoEmision
   //    (si vienen como número, convertirlos a string con padding)
   if (this.establecimiento !== undefined && this.establecimiento !== null) {
@@ -124,14 +124,14 @@ sequenceSchema.pre('validate', function (next) {
   // 3. Validar que `value` sea un entero >= 0
   if (this.value !== undefined) {
     if (!Number.isInteger(this.value)) {
-      return next(new Error('El secuencial debe ser un número entero'));
+      throw (new Error('El secuencial debe ser un número entero'));
     }
     if (this.value < 0) {
-      return next(new Error('El secuencial no puede ser negativo'));
+      throw (new Error('El secuencial no puede ser negativo'));
     }
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

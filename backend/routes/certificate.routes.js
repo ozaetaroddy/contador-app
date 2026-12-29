@@ -28,6 +28,28 @@ const uploadLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+const downloadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: {
+    message: 'Demasiadas descargas de certificado. Espera 15 minutos.',
+    code: 'RATE_LIMIT_CERT_DOWNLOAD',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const deleteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: {
+    message: 'Demasiadas solicitudes sobre el certificado. Espera 15 minutos.',
+    code: 'RATE_LIMIT_CERT_DELETE',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // ─── Multer configurado ──────────────────────────────
 const ALLOWED_MIME_TYPES = new Set([
   'application/x-pkcs12',
@@ -209,6 +231,7 @@ router.head('/status', async (req, res, next) => {
 router.get(
   '/download',
   requireCompanyRole('admin'),
+  downloadLimiter,
   async (req, res, next) => {
     try {
       const Company = require('../models/Company');
@@ -243,6 +266,7 @@ router.get(
 router.delete(
   '/',
   requireCompanyRole('admin'),
+  deleteLimiter,
   async (req, res, next) => {
     log('warn', `[${shortId(req.company._id)}] Eliminando certificado por ${req.user.email}`);
     return controller.deleteCertificate(req, res, next);

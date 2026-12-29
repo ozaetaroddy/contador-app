@@ -257,7 +257,7 @@ retentionSchema.index({ claveAcceso: 1 }, { sparse: true });
 /**
  * Pre-validate: derivar campos y validar coherencia.
  */
-retentionSchema.pre('validate', function (next) {
+retentionSchema.pre('validate', function () {
   // 1. Derivar periodoFiscal
   if (this.date) {
     const d = new Date(this.date);
@@ -270,7 +270,7 @@ retentionSchema.pre('validate', function (next) {
     const sustentoDate = new Date(this.sustento.fechaEmision);
     const retDate = new Date(this.date);
     if (sustentoDate > retDate) {
-      return next(
+      throw (
         new Error('La fecha del sustento no puede ser posterior a la fecha de la retención')
       );
     }
@@ -282,7 +282,7 @@ retentionSchema.pre('validate', function (next) {
       const r = this.rentRetentions[i];
       const expected = Number(((r.baseImponible * r.porcentaje) / 100).toFixed(2));
       if (Math.abs(expected - Number(r.valor)) > 0.02) {
-        return next(
+        throw (
           new Error(
             `Retención de renta #${i + 1}: el valor ($${r.valor}) no coincide con base × porcentaje ($${expected})`
           )
@@ -297,7 +297,7 @@ retentionSchema.pre('validate', function (next) {
       const r = this.ivaRetentions[i];
       const expected = Number(((r.baseImponible * r.porcentaje) / 100).toFixed(2));
       if (Math.abs(expected - Number(r.valor)) > 0.02) {
-        return next(
+        throw (
           new Error(
             `Retención de IVA #${i + 1}: el valor ($${r.valor}) no coincide con base × porcentaje ($${expected})`
           )
@@ -306,13 +306,13 @@ retentionSchema.pre('validate', function (next) {
     }
   }
 
-  next();
+  return;
 });
 
 /**
  * Pre-save: recalcular totales y derivar flags.
  */
-retentionSchema.pre('save', function (next) {
+retentionSchema.pre('save', function () {
   // 1. Recalcular totales
   const totalRent = (this.rentRetentions || []).reduce(
     (s, r) => s + (Number(r.valor) || 0),
@@ -346,7 +346,7 @@ retentionSchema.pre('save', function (next) {
     }
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

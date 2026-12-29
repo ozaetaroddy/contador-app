@@ -26,6 +26,7 @@ const {
 
 // ─── Endpoints oficiales del SRI en Línea ────────────
 const PORTAL_BASE = 'https://srienlinea.sri.gob.ec';
+const ALLOWED_PORTAL_HOSTS = new Set(['srienlinea.sri.gob.ec']);
 const AUTH_BASE = `${PORTAL_BASE}/auth/realms/Internet`;
 const AUTHORIZE_URL = `${AUTH_BASE}/protocol/openid-connect/auth`;
 const TOKEN_URL = `${AUTH_BASE}/protocol/openid-connect/token`;
@@ -166,6 +167,37 @@ function hashSriPassword(password) {
   return md5 + sha512;
 }
 
+// ─── Validación de URLs del portal (anti-SSRF en redirecciones) ──
+// Solo se permite HTTPS contra el dominio oficial del portal SRI. Cualquier
+// redirección o action de formulario fuera de ese dominio se bloquea.
+function assertAllowedSriUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl));
+  } catch {
+    throw new SriPortalError(
+      'El portal del SRI devolvió una dirección no válida. Intenta nuevamente más tarde.',
+      { status: 502, code: 'SRI_UNSAFE_URL' }
+    );
+  }
+  const host = parsed.hostname.toLowerCase();
+  const hasUnsafeAuth = Boolean(parsed.username || parsed.password);
+  const hasUnsafePort = Boolean(parsed.port && parsed.port !== '443');
+  if (
+    parsed.protocol !== 'https:' ||
+    !ALLOWED_PORTAL_HOSTS.has(host) ||
+    hasUnsafeAuth ||
+    hasUnsafePort
+  ) {
+    log('warn', `URL fuera del dominio permitido del SRI bloqueada: ${parsed.protocol}//${host}`);
+    throw new SriPortalError(
+      'El portal del SRI devolvió una redirección no permitida. Intenta nuevamente más tarde.',
+      { status: 502, code: 'SRI_UNSAFE_REDIRECT' }
+    );
+  }
+  return parsed.toString();
+}
+
 // ─── Cookie jar efímero ──────────────────────────────
 function createCookieJar() {
   const jar = new Map();
@@ -194,10 +226,11 @@ function createCookieJar() {
 
 // ─── fetch con timeout y errores en español ──────────
 async function fetchSri(url, { timeoutMs = 15000, ...options } = {}) {
+  const safeUrl = assertAllowedSriUrl(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(500, timeoutMs));
   try {
-    return await fetch(url, {
+    return await fetch(safeUrl, {
       ...options,
       redirect: 'manual',
       signal: controller.signal,
@@ -341,7 +374,7 @@ async function loginKeycloak({ identificacion, password }, deadline) {
     jar.store(res);
     const location = res.headers.get('location');
     if (!location) break;
-    currentUrl = new URL(location, currentUrl).toString();
+    currentUrl = assertAllowedSriUrl(new URL(location, currentUrl).toString());
     const cookie = jar.header();
     res = await fetchSri(currentUrl, {
       timeoutMs: remainingTimeout(deadline, AUTH_GET_TIMEOUT_MS),
@@ -365,6 +398,7 @@ async function loginKeycloak({ identificacion, password }, deadline) {
       { status: 502, code: 'SRI_LOGIN_FORM_NOT_FOUND' }
     );
   }
+  const actionUrl = assertAllowedSriUrl(new URL(action, currentUrl).toString());
 
   const body = new URLSearchParams({
     username: String(identificacion),
@@ -372,7 +406,7 @@ async function loginKeycloak({ identificacion, password }, deadline) {
     login: 'Ingresar',
   });
   const cookieForLogin = jar.header();
-  let loginRes = await fetchSri(action, {
+  let loginRes = await fetchSri(actionUrl, {
     method: 'POST',
     timeoutMs: remainingTimeout(deadline, LOGIN_POST_TIMEOUT_MS),
     headers: {
@@ -390,7 +424,8 @@ async function loginKeycloak({ identificacion, password }, deadline) {
   let nextLocation = loginRes.headers?.get?.('location') || '';
 
   for (let hop = 0; hop < 3 && nextLocation && loginRes.status >= 300 && loginRes.status < 400; hop++) {
-    const params = parseRedirectParams(nextLocation);
+    const nextUrl = assertAllowedSriUrl(new URL(nextLocation, actionUrl).toString());
+    const params = parseRedirectParams(nextUrl);
     const oauthError = params.get('error');
     if (oauthError) {
       const desc = stripControlChars(params.get('error_description') || '');
@@ -411,7 +446,6 @@ async function loginKeycloak({ identificacion, password }, deadline) {
       break;
     }
 
-    const nextUrl = new URL(nextLocation, action).toString();
     if (/login-actions\/required-action/i.test(nextUrl)) {
       // La cuenta requiere un paso adicional (términos, cambio de clave, etc.).
       throw new SriPortalError(
@@ -1174,6 +1208,7 @@ async function verificarCuentaSriPortal({ identificacion, password, company } = 
 module.exports = {
   SriPortalError,
   hashSriPassword,
+  assertAllowedSriUrl,
   extractLoginFormAction,
   extractLoginFeedback,
   parseRedirectParams,

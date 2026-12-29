@@ -86,7 +86,7 @@ accountSchema.index({ company: 1, type: 1, code: 1 });   // filtros por tipo
 accountSchema.index({ company: 1, active: 1, type: 1 }); // cuentas activas por tipo
 
 // ─── Pre-validate: derivar `nature`, `level`, `isPostable`, `parentCode` ──
-accountSchema.pre('validate', function (next) {
+accountSchema.pre('validate', function () {
   // 1. Derivar `nature` desde `type` si no viene explícita
   if (!this.nature && this.type) {
     this.nature = NATURE_BY_TYPE[this.type];
@@ -109,7 +109,7 @@ accountSchema.pre('validate', function (next) {
     } else {
       // Validar coherencia: no permitir isPostable=true en level < 3
       if (this.isPostable === true && (this.level || 1) < 3) {
-        return next(
+        throw (
           new Error(
             `La cuenta ${this.code} tiene nivel ${this.level} (grupo). No puede ser postable.`
           )
@@ -134,7 +134,7 @@ accountSchema.pre('validate', function (next) {
     this.isSystem = true;
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

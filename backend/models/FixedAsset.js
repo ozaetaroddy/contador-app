@@ -81,27 +81,27 @@ fixedAssetSchema.index({ company: 1, code: 1 }, { unique: true });
 fixedAssetSchema.index({ company: 1, deletedAt: 1, status: 1 });
 fixedAssetSchema.index({ company: 1, category: 1, deletedAt: 1 });
 
-fixedAssetSchema.pre('validate', function (next) {
+fixedAssetSchema.pre('validate', function () {
   if (this.acquisitionCost !== undefined && this.residualValue !== undefined) {
     if (Number(this.residualValue) >= Number(this.acquisitionCost)) {
-      return next(new Error('El valor residual debe ser menor que el costo de adquisición'));
+      throw (new Error('El valor residual debe ser menor que el costo de adquisición'));
     }
   }
   if (this.acquisitionDate && this.inServiceDate) {
     const acq = new Date(this.acquisitionDate);
     const svc = new Date(this.inServiceDate);
     if (!Number.isNaN(acq.getTime()) && !Number.isNaN(svc.getTime()) && svc < acq) {
-      return next(new Error('La fecha de puesta en servicio no puede ser anterior a la fecha de adquisición'));
+      throw (new Error('La fecha de puesta en servicio no puede ser anterior a la fecha de adquisición'));
     }
   }
   if (this.disposalDate && this.inServiceDate) {
     const svc = new Date(this.inServiceDate);
     const disp = new Date(this.disposalDate);
     if (!Number.isNaN(svc.getTime()) && !Number.isNaN(disp.getTime()) && disp < svc) {
-      return next(new Error('La fecha de baja no puede ser anterior a la fecha de puesta en servicio'));
+      throw (new Error('La fecha de baja no puede ser anterior a la fecha de puesta en servicio'));
     }
   }
-  next();
+  return;
 });
 
 fixedAssetSchema.statics.CATEGORIES = CATEGORIES;

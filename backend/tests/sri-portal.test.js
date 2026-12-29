@@ -144,6 +144,7 @@ function installMockFetch(options = {}) {
     tokenStatus = 200,
     tokenBody = { access_token: 'TOKEN_SECRETO_SRI', token_type: 'bearer' },
     actionUrl = 'https://srienlinea.sri.gob.ec/auth/realms/Internet/login-actions/authenticate?session_code=abc&execution=def&client_id=app-sri-claves-angular&tab_id=ghi',
+    redirectHost = 'https://srienlinea.sri.gob.ec',
   } = options;
 
   const calls = [];
@@ -189,7 +190,7 @@ function installMockFetch(options = {}) {
       return makeRes('', {
         status: 302,
         headers: {
-          location: `https://srienlinea.sri.gob.ec/sri-en-linea/#code=CODE_123&state=${finalState}`,
+          location: `${redirectHost}/sri-en-linea/#code=CODE_123&state=${finalState}`,
           'set-cookie': ['AUTH_SESSION_ID=; Path=/auth/realms/Internet; Max-Age=0'],
         },
       });
@@ -618,6 +619,59 @@ describe('verificarCuentaSriPortal — flujo completo', () => {
         }),
       (err) => err.code === 'SRI_STATE_MISMATCH' && err.status === 502
     );
+  });
+
+  test('bloquea action y redirecciones fuera del dominio oficial del SRI (anti-SSRF)', async () => {
+    assert.strictEqual(
+      portal.assertAllowedSriUrl('https://srienlinea.sri.gob.ec/auth/realms/Internet'),
+      'https://srienlinea.sri.gob.ec/auth/realms/Internet'
+    );
+    const unsafeUrls = [
+      'http://srienlinea.sri.gob.ec/auth',
+      'https://evil.example/steal',
+      'https://srienlinea.sri.gob.ec.evil.example/steal',
+      'https://srienlinea.sri.gob.ec:8443/steal',
+      'https://user:pass@srienlinea.sri.gob.ec/steal',
+      'not-a-url',
+    ];
+    for (const url of unsafeUrls) {
+      assert.throws(
+        () => portal.assertAllowedSriUrl(url),
+        (err) => err instanceof portal.SriPortalError && err.status === 502
+      );
+    }
+
+    // Formulario de login con action hacia un host ajeno
+    installMockFetch({ actionUrl: 'https://evil.example/steal' });
+    let calledEvil = false;
+    const baseFetch = global.fetch;
+    global.fetch = async (url, init) => {
+      if (String(url).includes('evil.example')) calledEvil = true;
+      return baseFetch(url, init);
+    };
+    await assert.rejects(
+      () =>
+        portal.verificarCuentaSriPortal({
+          identificacion: '1710034065001',
+          password: 'ClaveSecretaSRI*',
+          company: COMPANY_BASE,
+        }),
+      (err) => err instanceof portal.SriPortalError && err.code === 'SRI_UNSAFE_REDIRECT'
+    );
+    assert.strictEqual(calledEvil, false);
+
+    // Redirección de autorización hacia un host ajeno
+    const calls = installMockFetch({ redirectHost: 'https://evil.example' });
+    await assert.rejects(
+      () =>
+        portal.verificarCuentaSriPortal({
+          identificacion: '1710034065001',
+          password: 'ClaveSecretaSRI*',
+          company: COMPANY_BASE,
+        }),
+      (err) => err instanceof portal.SriPortalError && err.code === 'SRI_UNSAFE_REDIRECT'
+    );
+    assert.ok(calls.every((c) => !c.url.includes('evil.example')));
   });
 
   test('traduce error de red y timeout a mensajes en español', async () => {

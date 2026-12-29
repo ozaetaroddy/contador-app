@@ -87,7 +87,7 @@ bankMovementSchema.index({ company: 1, 'matchedInvoices.invoice': 1 });
 // ─── Hooks ───────────────────────────────────────────
 // 1. Normalizar amount (positivo) y sincronizar type desde el signo,
 //    si el usuario pasó un amount negativo.
-bankMovementSchema.pre('validate', function (next) {
+bankMovementSchema.pre('validate', function () {
   if (typeof this.amount === 'number') {
     if (this.amount < 0) {
       // El usuario mandó amount negativo → es un débito
@@ -97,12 +97,12 @@ bankMovementSchema.pre('validate', function (next) {
       this.type = 'credit';
     }
   }
-  next();
+  return;
 });
 
 // 2. Sincronizar `matchedInvoiceNumber` con el primer matchedInvoices y
 //    marcar `reconciled` si hay al menos un match.
-bankMovementSchema.pre('save', function (next) {
+bankMovementSchema.pre('save', function () {
   if (Array.isArray(this.matchedInvoices)) {
     this.matchedInvoiceNumber = this.matchedInvoices[0]?.invoiceNumber || undefined;
     const totalMatched = this.matchedInvoices.reduce(
@@ -110,7 +110,7 @@ bankMovementSchema.pre('save', function (next) {
       0
     );
     if (totalMatched > Number(this.amount || 0) + 0.01) {
-      return next(
+      throw (
         new Error(
           `La suma de los montos conciliados ($${totalMatched.toFixed(2)}) excede el monto del movimiento ($${Number(this.amount || 0).toFixed(2)})`
         )
@@ -126,7 +126,7 @@ bankMovementSchema.pre('save', function (next) {
       this.reconciledAt = undefined;
     }
   }
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

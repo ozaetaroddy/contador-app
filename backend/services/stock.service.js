@@ -245,7 +245,8 @@ async function compensateProductChange({
 
   await Product.updateOne(
     { _id: productId, company: companyId },
-    [{ $set: set }]
+    [{ $set: set }],
+    { updatePipeline: true }
   );
 }
 
@@ -351,6 +352,7 @@ async function moveStock({
 
   const afterDoc = await Product.findOneAndUpdate(filter, pipeline, {
     new: true,
+    updatePipeline: true, // Mongoose 9 exige opt-in explícito para updates con pipeline
   });
 
   if (!afterDoc) {
@@ -643,7 +645,7 @@ async function transferStock({
         },
       },
     ],
-    { new: true }
+    { new: true, updatePipeline: true }
   );
 
   if (!updated) {
@@ -743,7 +745,8 @@ async function transferStock({
               updatedAt: new Date(),
             },
           },
-        ]
+        ],
+        { updatePipeline: true }
       );
     } catch (compErr) {
       log('error', `Rollback de transferencia falló (${productId}): ${compErr.message}`);

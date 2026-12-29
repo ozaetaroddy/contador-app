@@ -174,10 +174,10 @@ stockMovementSchema.index({ reverses: 1 }, { sparse: true });
 /**
  * Pre-validate: derivar campos y validar coherencia.
  */
-stockMovementSchema.pre('validate', function (next) {
+stockMovementSchema.pre('validate', function () {
   // 1. Validar que la cantidad sea un número positivo
   if (this.quantity !== undefined && this.quantity <= 0) {
-    return next(new Error('La cantidad debe ser mayor a cero'));
+    throw (new Error('La cantidad debe ser mayor a cero'));
   }
 
   // 2. Calcular delta según el tipo
@@ -194,7 +194,7 @@ stockMovementSchema.pre('validate', function (next) {
     // sale de una bodega y entra a otra. delta = 0, before = after.
     this.delta = 0;
     if (!this.transferTo?.warehouse) {
-      return next(new Error('La transferencia requiere una bodega de destino'));
+      throw (new Error('La transferencia requiere una bodega de destino'));
     }
   }
 
@@ -203,7 +203,7 @@ stockMovementSchema.pre('validate', function (next) {
   const a = Number(this.after);
   if (this.type === 'in' || this.type === 'out' || this.type === 'initial') {
     if (Math.abs((b + this.delta) - a) > 0.0001) {
-      return next(
+      throw (
         new Error(
           `Incoherencia: before (${b}) + delta (${this.delta}) ≠ after (${a})`
         )
@@ -212,7 +212,7 @@ stockMovementSchema.pre('validate', function (next) {
   }
   if (this.type === 'transfer') {
     if (Math.abs(a - b) > 0.0001) {
-      return next(
+      throw (
         new Error(`Incoherencia en transferencia: el stock total antes (${b}) y después (${a}) debe ser igual`)
       );
     }
@@ -220,7 +220,7 @@ stockMovementSchema.pre('validate', function (next) {
   if (this.type === 'adjustment') {
     // En ajuste solo validamos que el delta cuadre
     if (Math.abs((a - b) - this.delta) > 0.0001) {
-      return next(
+      throw (
         new Error(`Incoherencia: after - before ≠ delta en el ajuste`)
       );
     }
@@ -228,15 +228,15 @@ stockMovementSchema.pre('validate', function (next) {
 
   // 4. Validar que no quede stock negativo
   if (a < 0) {
-    return next(new Error(`El stock resultante (${a}) no puede ser negativo`));
+    throw (new Error(`El stock resultante (${a}) no puede ser negativo`));
   }
 
   // 5. Validar coherencia de transferencia
   if (this.type === 'transfer' && !this.transferTo?.warehouse) {
-    return next(new Error('La transferencia requiere una bodega de destino'));
+    throw (new Error('La transferencia requiere una bodega de destino'));
   }
   if (this.type !== 'transfer' && this.transferTo?.warehouse) {
-    return next(new Error('El campo transferTo solo aplica a movimientos de tipo "transfer"'));
+    throw (new Error('El campo transferTo solo aplica a movimientos de tipo "transfer"'));
   }
 
   // 6. Calcular totalCost
@@ -250,13 +250,13 @@ stockMovementSchema.pre('validate', function (next) {
     this.reference.label = this.reference.number;
   }
 
-  next();
+  return;
 });
 
 /**
  * Pre-save: sincronizar campos derivados.
  */
-stockMovementSchema.pre('save', function (next) {
+stockMovementSchema.pre('save', function () {
   // 1. Sincronizar documentType/documentNumber/documentDate desde reference
   if (this.reference?.kind) this.documentType = this.reference.kind;
   if (this.reference?.label) this.documentNumber = this.reference.label;
@@ -267,7 +267,7 @@ stockMovementSchema.pre('save', function (next) {
     this.reversedAt = new Date();
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

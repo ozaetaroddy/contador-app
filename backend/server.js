@@ -19,6 +19,12 @@ const log = (level, msg) => {
   );
 };
 
+// Redacta tokens/secretos que puedan aparecer en la URL (logs/errores).
+const redactSensitiveUrl = (rawUrl) =>
+  String(rawUrl || '')
+    .replace(/(\/api\/auth\/reset-password\/)([^/?#]+)/i, '$1[redacted]')
+    .replace(/([?&](?:token|key|password|secret|code)=)[^&#]*/gi, '$1[redacted]');
+
 // ═══════════════════════════════════════════════════
 // Validación temprana de variables de entorno
 // ═══════════════════════════════════════════════════
@@ -63,7 +69,7 @@ const log = (level, msg) => {
   // FRONTEND_URL (afecta CORS)
   if (!process.env.FRONTEND_URL) {
     WARNINGS.push(
-      'FRONTEND_URL no está configurada. Solo se permitirán orígenes de localhost → el frontend en Vercel fallará con CORS.'
+      'FRONTEND_URL no está configurada. En producción no se permitirá ningún origen → el frontend en Vercel fallará con CORS.'
     );
   }
 
@@ -136,26 +142,39 @@ app.use((req, res, next) => {
 // 🔧 FIX 6 + FIX 14: formato según entorno + companyId en logs
 morgan.token('req-id', (req) => (req.id ? String(req.id).slice(0, 8) : '-'));
 morgan.token('company', (req) => req.headers['x-company-id'] ? String(req.headers['x-company-id']).slice(-6) : '-');
+morgan.token('safe-url', (req) => redactSensitiveUrl(req.originalUrl || req.url));
 
 const isProd = process.env.NODE_ENV === 'production';
 const morganFormat = isProd
-  ? ':req-id :method :url :status :response-time ms - :res[content-length]b · company=:company'
-  : ':req-id :method :url :status :response-time ms · company=:company';
+  ? ':req-id :method :safe-url :status :response-time ms - :res[content-length]b · company=:company'
+  : ':req-id :method :safe-url :status :response-time ms · company=:company';
 
 app.use(morgan(morganFormat));
 
 // ─── 4. CORS ─────────────────────────────────────────
-// 🔧 FIX 22: advertir si FRONTEND_URL falta en producción
-const allowedOrigins = [
+// En producción solo se permite el frontend configurado (FRONTEND_URL y,
+// opcionalmente, CORS_EXTRA_ORIGINS separados por coma). Localhost queda
+// limitado a desarrollo/pruebas.
+const normalizeOrigin = (value) => String(value || '').trim().replace(/\/+$/, '');
+const envOrigins = [
+  process.env.FRONTEND_URL,
+  ...String(process.env.CORS_EXTRA_ORIGINS || '').split(','),
+]
+  .map(normalizeOrigin)
+  .filter(Boolean);
+const devOrigins = [
   'http://localhost:5173',
   'http://localhost:3000',
   'http://127.0.0.1:5173',
-  process.env.FRONTEND_URL,
-].filter(Boolean);
+];
+const allowedOrigins = [...new Set(isProd ? envOrigins : [...devOrigins, ...envOrigins])];
 
-log('info', `Orígenes CORS permitidos: ${allowedOrigins.join(', ')}`);
+log('info', `Orígenes CORS permitidos: ${allowedOrigins.join(', ') || '(ninguno)'}`);
 if (isProd && !process.env.FRONTEND_URL) {
   log('warn', '⚠️  FRONTEND_URL no configurada en producción. El frontend en Vercel será rechazado.');
+}
+if (isProd && envOrigins.some((origin) => !origin.startsWith('https://'))) {
+  log('warn', '⚠️  Hay orígenes CORS de producción sin HTTPS.');
 }
 
 app.use(
@@ -164,7 +183,8 @@ app.use(
       // Postman, curl, mobile apps → sin origin
       if (!origin) return callback(null, true);
 
-      if (allowedOrigins.includes(origin)) {
+      const normalized = normalizeOrigin(origin);
+      if (allowedOrigins.includes(normalized)) {
         return callback(null, true);
       }
 
@@ -175,7 +195,7 @@ app.use(
       err.code = 'CORS_REJECTED';
       return callback(err, false);
     },
-    credentials: true,
+    credentials: false, // la API usa tokens Bearer, no cookies de sesión
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',
@@ -192,9 +212,29 @@ app.use(
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
-    contentSecurityPolicy: false, // API-only, no HTML
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    referrerPolicy: { policy: 'no-referrer' },
+    hsts: { maxAge: 63072000, includeSubDomains: true, preload: true },
   })
 );
+app.use((req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  next();
+});
+
+// Evitar que respuestas autenticadas de la API queden en cachés intermedias.
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
 // ─── 5.1 Compresión gzip de respuestas JSON ──────────
 // Reduce el peso de listados y reportes en redes lentas/móviles.
@@ -267,10 +307,38 @@ const recoveryLimiter = rateLimit({
 app.use('/api/auth/forgot-password', recoveryLimiter);
 app.use('/api/auth/reset-password', recoveryLimiter);
 
+// Limiter para renovación de sesión (evita extensión masiva de tokens)
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: {
+    message: 'Demasiadas renovaciones de sesión. Espera unos minutos.',
+    code: 'RATE_LIMIT_REFRESH',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use('/api/auth/refresh', refreshLimiter);
+
+// Limiter para cambio de contraseña (verificación de contraseña actual)
+const passwordChangeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: {
+    message: 'Demasiados intentos de cambio de contraseña. Espera 15 minutos.',
+    code: 'RATE_LIMIT_PASSWORD',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use('/api/auth/me/password', passwordChangeLimiter);
+
 // ─── 7. Body parser ──────────────────────────────────
 // 🔧 FIX 2: bump a 1MB para payloads de facturas complejas
 // Query parser simple: evita objetos anidados (?status[$ne]=x) en req.query.
 app.set('query parser', 'simple');
+// Escapa <, > y & en JSON para evitar XSS si se incrusta en HTML.
+app.set('json escape', true);
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 // Sanitiza body/query/params: elimina operadores NoSQL ($, .) y claves de
@@ -288,7 +356,7 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Health check detallado (incluye estado de DB)
+// Health check detallado (incluye estado de DB) sin exponer detalles internos
 app.get('/health/deep', (req, res) => {
   const dbReady = mongoose.connection.readyState === 1;
   const dbState = {
@@ -300,11 +368,8 @@ app.get('/health/deep', (req, res) => {
 
   res.status(dbReady ? 200 : 503).json({
     status: dbReady ? 'OK' : 'DEGRADED',
-    db: { state: dbState, readyState: mongoose.connection.readyState },
+    db: { state: dbState },
     uptime: Math.floor(process.uptime()),
-    env: process.env.NODE_ENV,
-    nodeVersion: process.version,
-    memoryMb: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
     timestamp: new Date().toISOString(),
   });
 });
@@ -314,20 +379,12 @@ app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
-// Root info
+// Root info (sin datos personales ni detalles internos)
 app.get('/', (req, res) => {
   res.status(200).json({
     name: 'ContadorApp API',
     version: '1.0.0',
-    developer: 'Roddy Ismael Ozaeta Cedeño',
-    ruc: '1314899178001',
-    company: "Ozaeta's Electronics",
-    year: 2027,
     status: 'online',
-    docs: {
-      health: '/health',
-      healthDeep: '/health/deep',
-    },
   });
 });
 
@@ -370,9 +427,7 @@ app.post('/api/admin/cron/run-overdue', protect, requireAdmin, async (req, res, 
 app.use((req, res) => {
   const isApi = req.originalUrl.startsWith('/api');
   res.status(404).json({
-    message: isApi
-      ? `Endpoint no encontrado: ${req.method} ${req.originalUrl}`
-      : `Ruta no encontrada`,
+    message: isApi ? 'Endpoint no encontrado' : 'Ruta no encontrada',
     code: 'NOT_FOUND',
     requestId: req.id,
   });
@@ -382,7 +437,7 @@ app.use((req, res) => {
 // 🔧 FIX 3 + 17: status codes correctos por tipo de error
 app.use((err, req, res, next) => {
   const requestId = req.id || 'unknown';
-  const requestCtx = `${req.method} ${req.originalUrl}`;
+  const requestCtx = `${req.method} ${redactSensitiveUrl(req.originalUrl)}`;
 
   // Defaults
   let status = err.status || err.statusCode || 500;

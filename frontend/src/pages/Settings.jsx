@@ -24,6 +24,7 @@ import {
   COMPANY_ROLES, GLOBAL_ROLES, REGIMENES, companyRoleLabel, formatDate,
   formatDateTime, globalRoleLabel, initials, isEmail, onlyDigits, plural, regimenLabel,
 } from '../lib/format';
+import { PASSWORD_HINT, validatePassword } from '../lib/password';
 
 /* ═══════════════════════════ PERFIL ═══════════════════════════ */
 const profileToForm = (user) => ({
@@ -108,8 +109,9 @@ function ProfileTab() {
       setPwdError('Ingresa tu contraseña actual.');
       return;
     }
-    if (pwd.newPassword.length < 8) {
-      setPwdError('La nueva contraseña debe tener al menos 8 caracteres.');
+    const passwordError = validatePassword(pwd.newPassword);
+    if (passwordError) {
+      setPwdError(passwordError);
       return;
     }
     if (pwd.newPassword !== pwd.confirmPassword) {
@@ -232,7 +234,7 @@ function ProfileTab() {
               <Field
                 label="Nueva contraseña"
                 required
-                hint="Mínimo 8 caracteres. Usa una combinación de letras, números y símbolos."
+                hint={PASSWORD_HINT}
               >
                 <Input
                   type="password"
@@ -1500,8 +1502,9 @@ function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
         setError('Ingresa un correo electrónico válido.');
         return;
       }
-      if (form.password.length < 8) {
-        setError('La contraseña debe tener al menos 8 caracteres.');
+      const passwordError = validatePassword(form.password);
+      if (passwordError) {
+        setError(passwordError);
         return;
       }
     }
@@ -1579,7 +1582,7 @@ function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
             />
           </Field>
           {!editing && (
-            <Field label="Contraseña inicial" required hint="Mínimo 8 caracteres. El usuario podrá cambiarla desde Configuración → Perfil.">
+            <Field label="Contraseña inicial" required hint={`${PASSWORD_HINT} El usuario podrá cambiarla desde Configuración → Perfil.`}>
               <Input
                 type="password"
                 value={form.password}

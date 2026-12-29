@@ -56,18 +56,18 @@
     "helmet": "^7.1.0",
     "joi": "^17.13.3",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.24.15",
+    "mongoose": "^9.14.1",
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
     "node-cron": "^4.6.0",
     "node-forge": "^1.4.4",
     "nodemailer": "^10.6.6",
     "pdfkit": "^0.21.0",
-    "xlsx": "^0.18.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "xmlbuilder2": "^5.0.0"
   },
   "devDependencies": {
-    "mongodb-memory-server": "^10.4.3",
+    "mongodb-memory-server": "^12.1.0",
     "nodemon": "^3.1.4"
   },
   "keywords": [

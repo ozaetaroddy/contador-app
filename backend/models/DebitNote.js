@@ -216,7 +216,7 @@ debitNoteSchema.index({ claveAcceso: 1 }, { sparse: true });
 /**
  * Pre-validate: derivar campos y validar coherencia.
  */
-debitNoteSchema.pre('validate', function (next) {
+debitNoteSchema.pre('validate', function () {
   // 1. Derivar periodoFiscal (mm/yyyy)
   if (this.date) {
     const d = new Date(this.date);
@@ -237,7 +237,7 @@ debitNoteSchema.pre('validate', function (next) {
     for (const item of this.items) {
       const lineTotal = (item.quantity || 0) * (item.unitPrice || 0);
       if ((item.discount || 0) > lineTotal + 0.01) {
-        return next(
+        throw (
           new Error(
             `El descuento ($${item.discount}) en "${item.description}" excede el valor de la línea ($${lineTotal.toFixed(2)})`
           )
@@ -268,16 +268,16 @@ debitNoteSchema.pre('validate', function (next) {
 
   // 5. Validar que el total no sea negativo
   if (this.total !== undefined && this.total < 0) {
-    return next(new Error('El total de la nota no puede ser negativo'));
+    throw (new Error('El total de la nota no puede ser negativo'));
   }
 
-  next();
+  return;
 });
 
 /**
  * Pre-save: recalcular totales y sincronizar campos derivados.
  */
-debitNoteSchema.pre('save', function (next) {
+debitNoteSchema.pre('save', function () {
   // 1. Recalcular totales SIEMPRE
   if (Array.isArray(this.items) && this.items.length > 0) {
     let subtotal = 0;
@@ -314,7 +314,7 @@ debitNoteSchema.pre('save', function (next) {
     this.deletedAt = new Date();
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

@@ -293,7 +293,7 @@ remissionGuideSchema.index({ claveAcceso: 1 }, { sparse: true });
 /**
  * Pre-validate: derivar campos y validar coherencia.
  */
-remissionGuideSchema.pre('validate', function (next) {
+remissionGuideSchema.pre('validate', function () {
   // 1. Derivar periodoFiscal
   if (this.date) {
     const d = new Date(this.date);
@@ -304,7 +304,7 @@ remissionGuideSchema.pre('validate', function (next) {
   // 2. Validar fechas del traslado
   if (this.fechaInicioTransporte && this.fechaFinTransporte) {
     if (new Date(this.fechaFinTransporte) < new Date(this.fechaInicioTransporte)) {
-      return next(
+      throw (
         new Error('La fecha de fin del traslado no puede ser anterior a la fecha de inicio')
       );
     }
@@ -312,7 +312,7 @@ remissionGuideSchema.pre('validate', function (next) {
 
   // 3. Si motivoTraslado = '08 Otros', exigir descripción
   if (this.motivoTraslado === '08' && !this.motivoTrasladoDescripcion) {
-    return next(
+    throw (
       new Error('El motivo de traslado "Otros" requiere una descripción')
     );
   }
@@ -322,7 +322,7 @@ remissionGuideSchema.pre('validate', function (next) {
     this.motivoTraslado === '04' &&
     (!this.documentoAduanero || !this.documentoAduanero.numero)
   ) {
-    return next(
+    throw (
       new Error('El traslado por importación/exportación requiere documento aduanero')
     );
   }
@@ -330,33 +330,33 @@ remissionGuideSchema.pre('validate', function (next) {
   // 5. Transportista: si es propio, no requerir RUC ajeno; si no, requerir RUC
   if (!this.transportistaPropio) {
     if (!this.transportista?.ruc) {
-      return next(new Error('El transportista externo requiere RUC'));
+      throw (new Error('El transportista externo requiere RUC'));
     }
     if (!this.transportista?.razonSocial) {
-      return next(new Error('El transportista externo requiere razón social'));
+      throw (new Error('El transportista externo requiere razón social'));
     }
   }
 
   // 6. Requerir placa del vehículo (excepto si es propio sin vehículo definido)
   if (!this.transportistaPropio && !this.vehiculo?.placa) {
-    return next(new Error('El vehículo requiere placa'));
+    throw (new Error('El vehículo requiere placa'));
   }
 
   // 7. Requerir ruta con puntos de partida y llegada
   if (!this.ruta?.puntoPartida?.direccion) {
-    return next(new Error('Debe indicar la dirección de partida'));
+    throw (new Error('Debe indicar la dirección de partida'));
   }
   if (!this.ruta?.puntoLlegada?.direccion) {
-    return next(new Error('Debe indicar la dirección de llegada'));
+    throw (new Error('Debe indicar la dirección de llegada'));
   }
 
-  next();
+  return;
 });
 
 /**
  * Pre-save: recalcular totales.
  */
-remissionGuideSchema.pre('save', function (next) {
+remissionGuideSchema.pre('save', function () {
   if (Array.isArray(this.items) && this.items.length > 0) {
     let totalWeight = 0;
     let totalUnits = 0;
@@ -390,7 +390,7 @@ remissionGuideSchema.pre('save', function (next) {
     }
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

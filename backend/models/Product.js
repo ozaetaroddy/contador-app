@@ -244,7 +244,7 @@ productSchema.index(
 /**
  * Pre-validate: derivar y validar coherencia.
  */
-productSchema.pre('validate', function (next) {
+productSchema.pre('validate', function () {
   // 1. Servicios no controlan stock
   if (this.type === 'service' && this.trackStock) {
     this.trackStock = false;
@@ -253,7 +253,7 @@ productSchema.pre('validate', function (next) {
   // 2. Coherencia de stock
   if (this.trackStock) {
     if (this.minStock > 0 && this.maxStock > 0 && this.minStock > this.maxStock) {
-      return next(new Error('El stock mínimo no puede ser mayor que el stock máximo'));
+      throw (new Error('El stock mínimo no puede ser mayor que el stock máximo'));
     }
   } else {
     // Si no trackea stock, el stock es siempre 0
@@ -265,7 +265,7 @@ productSchema.pre('validate', function (next) {
 
   // 3. Kits requieren componentes
   if (this.type === 'kit' && (!Array.isArray(this.kitComponents) || this.kitComponents.length === 0)) {
-    return next(new Error('Un kit debe tener al menos un componente'));
+    throw (new Error('Un kit debe tener al menos un componente'));
   }
 
   // 4. Advertencia de precio vs costo (no bloquea, pero loguea)
@@ -275,13 +275,13 @@ productSchema.pre('validate', function (next) {
     );
   }
 
-  next();
+  return;
 });
 
 /**
  * Pre-save: recalcular campos derivados.
  */
-productSchema.pre('save', function (next) {
+productSchema.pre('save', function () {
   // 1. Si cambia price o unitCost, guardar en historial
   if (this.isModified('price') || this.isModified('unitCost')) {
     // Solo agregar si hay cambio real (no en la creación inicial con valores 0)
@@ -304,7 +304,7 @@ productSchema.pre('save', function (next) {
     this.lastCost = this.unitCost;
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

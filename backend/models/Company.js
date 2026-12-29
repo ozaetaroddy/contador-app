@@ -243,7 +243,7 @@ companySchema.index({ active: 1, deletedAt: 1 });
 
 // ─── Hooks ───────────────────────────────────────────
 // 1. Derivar `rimpe` y `obligadoContabilidad` desde `regimen` si no son coherentes
-companySchema.pre('validate', function (next) {
+companySchema.pre('validate', function () {
   if (this.isModified('regimen') && REGIMENES[this.regimen]) {
     const cfg = REGIMENES[this.regimen];
     this.rimpe = cfg.rimpe;
@@ -251,12 +251,12 @@ companySchema.pre('validate', function (next) {
     // (no sobrescribimos si el usuario lo cambió explícitamente en general)
     if (cfg.rimpe) this.obligadoContabilidad = false;
   }
-  next();
+  return;
 });
 
 // 2. Auto-añadir owner a members si falta + eliminar duplicados + validar roles
-companySchema.pre('save', function (next) {
-  if (!this.owner) return next();
+companySchema.pre('save', function () {
+  if (!this.owner) return;
 
   const ownerId = this.owner.toString();
 
@@ -284,11 +284,11 @@ companySchema.pre('save', function (next) {
     return true;
   });
 
-  next();
+  return;
 });
 
 // 3. Sincronizar planLimits cuando cambia el plan
-companySchema.pre('save', function (next) {
+companySchema.pre('save', function () {
   if (this.isModified('plan') && PLAN_LIMITS[this.plan]) {
     const limits = PLAN_LIMITS[this.plan];
     this.planLimits = {
@@ -298,7 +298,7 @@ companySchema.pre('save', function (next) {
       products: limits.products,
     };
   }
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

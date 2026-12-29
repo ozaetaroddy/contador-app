@@ -7,6 +7,7 @@ import AuthShell from '../components/AuthShell';
 import { Alert, Button, Field, Input } from '../components/ui';
 import api, { errorMessage } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { PASSWORD_HINT, validatePassword } from '../lib/password';
 
 export default function ResetPassword() {
   const { token } = useParams();
@@ -21,8 +22,9 @@ export default function ResetPassword() {
   const submit = async (e) => {
     e.preventDefault();
     setError('');
-    if (password.length < 8) {
-      setError('La contraseña debe tener al menos 8 caracteres.');
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
     if (password !== confirm) {
@@ -44,14 +46,14 @@ export default function ResetPassword() {
   return (
     <AuthShell
       title="Nueva contraseña"
-      subtitle="Crea una contraseña segura para tu cuenta. Debe tener al menos 8 caracteres."
+      subtitle="Crea una contraseña segura para tu cuenta. Debe tener al menos 10 caracteres con mayúscula, minúscula, número y símbolo."
     >
       <form onSubmit={submit} noValidate>
         {error && <Alert tone="danger" style={{ marginBottom: 16 }}>{error}</Alert>}
         <Field
           label="Nueva contraseña"
           required
-          hint="Mínimo 8 caracteres. Te recomendamos combinar letras, números y símbolos."
+          hint={PASSWORD_HINT}
         >
           <div style={{ position: 'relative' }}>
             <div className="input-affix">

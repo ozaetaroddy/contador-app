@@ -297,7 +297,7 @@ invoiceSchema.index({ company: 1, dueDate: 1, status: 1 }); // para cron de venc
 /**
  * Pre-validate: derivar campos y validar coherencia.
  */
-invoiceSchema.pre('validate', function (next) {
+invoiceSchema.pre('validate', function () {
   // 1. Derivar periodoFiscal (mm/yyyy)
   if (this.date) {
     const d = new Date(this.date);
@@ -317,7 +317,7 @@ invoiceSchema.pre('validate', function (next) {
     for (const item of this.items) {
       const lineTotal = (item.quantity || 0) * (item.unitPrice || 0);
       if ((item.discount || 0) > lineTotal + 0.01) {
-        return next(
+        throw (
           new Error(
             `El descuento ($${item.discount}) en "${item.description}" excede el valor de la línea ($${lineTotal.toFixed(2)})`
           )
@@ -328,16 +328,16 @@ invoiceSchema.pre('validate', function (next) {
 
   // 3. Validar que el total no sea negativo
   if (this.total !== undefined && this.total < 0) {
-    return next(new Error('El total de la factura no puede ser negativo'));
+    throw (new Error('El total de la factura no puede ser negativo'));
   }
 
-  next();
+  return;
 });
 
 /**
  * Pre-save: recalcular totales, sincronizar estados y snapshots.
  */
-invoiceSchema.pre('save', function (next) {
+invoiceSchema.pre('save', function () {
   // 1. Recalcular totales SIEMPRE
   if (Array.isArray(this.items) && this.items.length > 0) {
     let subtotal = 0;
@@ -420,7 +420,7 @@ invoiceSchema.pre('save', function (next) {
     }
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

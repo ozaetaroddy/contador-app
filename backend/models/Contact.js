@@ -290,7 +290,7 @@ contactSchema.index(
 
 // ─── Hooks ───────────────────────────────────────────
 // 1. Normalizar y derivar campos antes de validar
-contactSchema.pre('validate', function (next) {
+contactSchema.pre('validate', function () {
   // Consumidor final: siempre con taxId estándar
   if (this.taxType === TAX_TYPES.CONSUMIDOR_FINAL) {
     this.taxId = '9999999999999';
@@ -306,15 +306,15 @@ contactSchema.pre('validate', function (next) {
     this.isRimpe = true;
   }
 
-  next();
+  return;
 });
 
 // 2. Sanitizar email y teléfonos
-contactSchema.pre('save', function (next) {
+contactSchema.pre('save', function () {
   if (this.email) this.email = this.email.toLowerCase().trim();
   if (this.phone) this.phone = this.phone.replace(/[^\d+\-\s()]/g, '').trim();
   if (this.mobile) this.mobile = this.mobile.replace(/[^\d+\-\s()]/g, '').trim();
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

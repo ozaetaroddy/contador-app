@@ -154,7 +154,7 @@ journalEntrySchema.index({ reversedBy: 1 }, { sparse: true });
 /**
  * Pre-validate: derivar campos y validar coherencia contable.
  */
-journalEntrySchema.pre('validate', function (next) {
+journalEntrySchema.pre('validate', function () {
   // 1. Derivar periodoFiscal y fiscalYear
   if (this.date) {
     const d = new Date(this.date);
@@ -171,14 +171,14 @@ journalEntrySchema.pre('validate', function (next) {
       const hasCredit = (line.credit || 0) > 0;
 
       if (hasDebit && hasCredit) {
-        return next(
+        throw (
           new Error(
             `Línea ${i + 1} (${line.accountCode || 'sin código'}): no puede tener débito y crédito a la vez`
           )
         );
       }
       if (!hasDebit && !hasCredit) {
-        return next(
+        throw (
           new Error(
             `Línea ${i + 1} (${line.accountCode || 'sin código'}): debe tener débito o crédito mayor a cero`
           )
@@ -187,13 +187,13 @@ journalEntrySchema.pre('validate', function (next) {
     }
   }
 
-  next();
+  return;
 });
 
 /**
  * Pre-save: recalcular totales y validar partida doble.
  */
-journalEntrySchema.pre('save', function (next) {
+journalEntrySchema.pre('save', function () {
   // 1. Recalcular totales
   if (Array.isArray(this.lines) && this.lines.length > 0) {
     let totalDebit = 0;
@@ -208,7 +208,7 @@ journalEntrySchema.pre('save', function (next) {
 
   // 2. Validar partida doble
   if (Math.abs(this.totalDebit - this.totalCredit) > 0.01) {
-    return next(
+    throw (
       new Error(
         `El asiento no está balanceado: débito $${this.totalDebit} ≠ crédito $${this.totalCredit}`
       )
@@ -225,7 +225,7 @@ journalEntrySchema.pre('save', function (next) {
     }
   }
 
-  next();
+  return;
 });
 
 // ─── Métodos de instancia ────────────────────────────

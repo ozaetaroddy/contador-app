@@ -3,8 +3,14 @@ const router = express.Router();
 const Joi = require('joi');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 
 const User = require('../models/User');
+const {
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_COMPLEXITY_REGEX,
+} = require('../utils/password');
 const Company = require('../models/Company');
 const { safeRegex } = require('../utils/security');
 const { isValidImageDataUrl } = require('../utils/image');
@@ -25,6 +31,28 @@ const getClientIp = (req) => {
   return String(ip).replace(/^::ffff:/, '');
 };
 
+// Hash fijo para igualar el costo de bcrypt cuando el correo no existe
+// (evita enumeración de cuentas por diferencia de tiempos de respuesta).
+const DUMMY_PASSWORD_HASH =
+  '$2a$12$UK3KNr.VP.MeuNMqpw4MruG5phvRpTPWH3zdsMw80uM/dRn4qrF56';
+
+const PASSWORD_JOI_MESSAGES = {
+  'string.min': `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`,
+  'string.max': `La contraseña no puede superar los ${PASSWORD_MAX_LENGTH} caracteres`,
+  'string.pattern.base':
+    'La contraseña debe incluir al menos una letra mayúscula, una minúscula, un número y un símbolo',
+};
+
+const passwordJoi = () =>
+  Joi.string()
+    .min(PASSWORD_MIN_LENGTH)
+    .max(PASSWORD_MAX_LENGTH)
+    .pattern(PASSWORD_COMPLEXITY_REGEX)
+    .required()
+    .messages(PASSWORD_JOI_MESSAGES);
+
+const MAX_SESSION_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 días absolutos por sesión
+
 // ─── Esquemas de validación ─────────────────────────
 const loginSchema = Joi.object({
   email: Joi.string().email().required(),
@@ -34,10 +62,7 @@ const loginSchema = Joi.object({
 const createUserSchema = Joi.object({
   name: Joi.string().min(2).max(100).required(),
   email: Joi.string().email().required(),
-  // 🔧 FIX 1: min(8) para coincidir con User.js
-  password: Joi.string().min(8).max(200).required().messages({
-    'string.min': 'La contraseña debe tener al menos 8 caracteres',
-  }),
+  password: passwordJoi(),
   // 🔧 FIX 12: incluir viewer
   role: Joi.string().valid('admin', 'accountant', 'viewer').default('accountant'),
   phone: Joi.string().allow('').max(30).optional(),
@@ -86,9 +111,7 @@ const updateMeSchema = Joi.object({
 
 const changePasswordSchema = Joi.object({
   currentPassword: Joi.string().required(),
-  newPassword: Joi.string().min(8).max(200).required().messages({
-    'string.min': 'La nueva contraseña debe tener al menos 8 caracteres',
-  }),
+  newPassword: passwordJoi(),
 });
 
 const forgotPasswordSchema = Joi.object({
@@ -96,7 +119,7 @@ const forgotPasswordSchema = Joi.object({
 });
 
 const resetPasswordSchema = Joi.object({
-  password: Joi.string().min(8).max(200).required(),
+  password: passwordJoi(),
 });
 
 const updateUserSchema = Joi.object({
@@ -162,6 +185,8 @@ router.post('/login', async (req, res, next) => {
 
     // No revelar si el email existe o no
     if (!user) {
+      // Comparación simulada para reducir diferencias de tiempo (enumeración)
+      await bcrypt.compare(password, DUMMY_PASSWORD_HASH).catch(() => false);
       log('warn', `Login fallido (email inexistente): ${email} ip=${ip}`);
       return res.status(401).json({ message: 'Credenciales inválidas' });
     }
@@ -219,8 +244,25 @@ router.post('/login', async (req, res, next) => {
 // POST /api/auth/refresh — renovar token
 // ═══════════════════════════════════════════════════
 router.post('/refresh', protect, async (req, res) => {
-  const token = signToken(req.user._id);
-  log('info', `Token renovado para ${req.user.email}`);
+  const decoded = req.tokenDecoded || {};
+  const rawStart = Number(decoded.sessionStart ?? decoded.iat);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+
+  if (
+    !Number.isFinite(rawStart) ||
+    rawStart <= 0 ||
+    rawStart > nowSeconds + 60 ||
+    nowSeconds - rawStart > MAX_SESSION_AGE_SECONDS
+  ) {
+    log('warn', `Refresh rechazado por antigüedad máxima de sesión: user=${shortId(req.user._id)}`);
+    return res.status(401).json({
+      message: 'Tu sesión alcanzó la duración máxima permitida. Inicia sesión nuevamente.',
+      code: 'SESSION_EXPIRED',
+    });
+  }
+
+  const token = signToken(req.user._id, { sessionStart: rawStart });
+  log('info', `Token renovado para user=${shortId(req.user._id)}`);
   res.json({ token });
 });
 

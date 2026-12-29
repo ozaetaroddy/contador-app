@@ -260,14 +260,14 @@ const signToken = (userId, options = {}) => {
   if (!process.env.JWT_SECRET) {
     throw new Error('JWT_SECRET no configurado');
   }
-  return jwt.sign(
-    { id: userId.toString() },
-    process.env.JWT_SECRET,
-    {
-      algorithm: 'HS256',
-      expiresIn: options.expiresIn || process.env.JWT_EXPIRES_IN || '7d',
-    }
-  );
+  const payload = { id: userId.toString() };
+  if (Number.isFinite(options.sessionStart)) {
+    payload.sessionStart = Math.floor(options.sessionStart);
+  }
+  return jwt.sign(payload, process.env.JWT_SECRET, {
+    algorithm: 'HS256',
+    expiresIn: options.expiresIn || process.env.JWT_EXPIRES_IN || '7d',
+  });
 };
 
 // ─── Exports ─────────────────────────────────────────
