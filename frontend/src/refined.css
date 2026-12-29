@@ -1957,3 +1957,83 @@ textarea {
     transition: none !important;
   }
 }
+
+/* ─── Calendario tributario y activos fijos ─────────── */
+.gap-4 { gap: 4px; }
+
+.year-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.year-nav .btn-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.year-label {
+  min-width: 46px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  user-select: none;
+}
+
+.table td .sub {
+  display: block;
+  margin-top: 2px;
+}
+
+.table td .sub.strong {
+  font-weight: 600;
+}
+
+.assets-table th,
+.assets-table td {
+  padding-left: 11px;
+  padding-right: 11px;
+}
+
+.assets-table th:first-child,
+.assets-table td:first-child {
+  padding-left: 16px;
+}
+
+.assets-table th:last-child,
+.assets-table td:last-child {
+  padding-right: 16px;
+}
+
+.assets-table .actions-cell .btn-icon {
+  width: 28px;
+  height: 28px;
+}
+
+@media (max-width: 640px) {
+  .year-nav {
+    flex: 0 0 auto;
+  }
+  .year-nav .btn-icon {
+    width: 28px;
+    height: 28px;
+  }
+  .year-label {
+    min-width: 40px;
+    font-size: 12.5px;
+  }
+  .assets-toolbar .input-affix {
+    max-width: none;
+  }
+  .assets-toolbar .select {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}

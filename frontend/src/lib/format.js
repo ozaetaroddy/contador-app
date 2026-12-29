@@ -353,3 +353,43 @@ export const pickContactName = (contact) => {
   if (typeof contact === 'string') return contact;
   return contact.name || contact.tradeName || contact.razonSocial || '—';
 };
+
+// ─── Calendario tributario ───────────────────────────
+export const TAX_OBLIGATION_TYPES = [
+  { value: 'iva', label: 'IVA', tone: 'info' },
+  { value: 'ats', label: 'ATS', tone: 'purple' },
+  { value: 'retencion', label: 'Retenciones', tone: 'warning' },
+  { value: 'renta', label: 'Renta', tone: 'success' },
+  { value: 'rimpe', label: 'RIMPE', tone: 'teal' },
+  { value: 'laboral', label: 'Laboral', tone: 'neutral' },
+  { value: 'municipal', label: 'Municipal', tone: 'neutral' },
+  { value: 'otro', label: 'Otro', tone: 'neutral' },
+];
+
+export const taxObligationType = (value) =>
+  TAX_OBLIGATION_TYPES.find((t) => t.value === value)
+  || { value: value || 'otro', label: value || 'Otro', tone: 'neutral' };
+
+export const TAX_OBLIGATION_STATUS = {
+  pending: { label: 'Pendiente', tone: 'warning' },
+  filed: { label: 'Presentada', tone: 'info' },
+  paid: { label: 'Pagada', tone: 'success' },
+  not_applicable: { label: 'No aplica', tone: 'neutral' },
+};
+
+export const taxObligationStatus = (status) =>
+  TAX_OBLIGATION_STATUS[status] || { label: status || '—', tone: 'neutral' };
+
+// ─── Activos fijos ───────────────────────────────────
+export const FIXED_ASSET_CATEGORIES = [
+  { value: 'edificaciones', label: 'Edificaciones', months: 240 },
+  { value: 'maquinaria', label: 'Maquinaria y equipos', months: 120 },
+  { value: 'vehiculos', label: 'Vehículos', months: 60 },
+  { value: 'muebles', label: 'Muebles y enseres', months: 120 },
+  { value: 'equipos_computo', label: 'Equipos de computación', months: 36 },
+  { value: 'herramientas', label: 'Herramientas', months: 60 },
+  { value: 'otro', label: 'Otros activos', months: 120 },
+];
+
+export const fixedAssetCategoryLabel = (value) =>
+  FIXED_ASSET_CATEGORIES.find((c) => c.value === value)?.label || value || 'Otro';

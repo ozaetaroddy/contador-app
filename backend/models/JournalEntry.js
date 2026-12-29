@@ -9,6 +9,7 @@ const SOURCE_TYPES = {
   retention: 'retention',
   remission_guide: 'remission_guide',
   payroll: 'payroll',
+  depreciation: 'depreciation',
   adjustment: 'adjustment',
   opening: 'opening',
   closing: 'closing',

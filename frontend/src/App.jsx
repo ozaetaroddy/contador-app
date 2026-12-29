@@ -12,8 +12,8 @@ import {
   Login, ForgotPassword, ResetPassword, CompanySelect, Dashboard, Invoices,
   InvoiceForm, InvoiceDetail, NotesList, NoteForm, NoteDetail, RemissionGuides,
   RemissionGuideForm, RemissionGuideDetail, Retentions, RetentionForm, RetentionDetail,
-  Contacts, ContactDetail, Products, ChartOfAccounts, Journal, Bank, Reports,
-  Certificate, Settings,
+  Contacts, ContactDetail, Products, ChartOfAccounts, Journal, Bank, TaxCalendar,
+  FixedAssets, Reports, Certificate, Settings,
 } from './routes';
 
 function ScrollToTop() {
@@ -119,6 +119,8 @@ export default function App() {
                     <Route path="/plan-cuentas" element={<ChartOfAccounts />} />
                     <Route path="/asientos" element={<Journal />} />
                     <Route path="/bancos" element={<Bank />} />
+                    <Route path="/calendario-tributario" element={<TaxCalendar />} />
+                    <Route path="/activos-fijos" element={<FixedAssets />} />
                     <Route path="/reportes" element={<Reports />} />
                     <Route path="/configuracion" element={<Settings />} />
                     <Route path="/certificado" element={<Certificate />} />

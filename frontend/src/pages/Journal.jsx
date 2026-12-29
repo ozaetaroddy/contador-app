@@ -31,6 +31,7 @@ const SOURCE_TYPES = [
   { value: 'debit_note', label: 'Nota de débito' },
   { value: 'retention', label: 'Retención' },
   { value: 'remission_guide', label: 'Guía de remisión' },
+  { value: 'depreciation', label: 'Depreciación' },
   { value: 'payroll', label: 'Nómina / planilla' },
 ];
 

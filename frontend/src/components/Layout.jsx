@@ -5,6 +5,7 @@ import {
   LayoutDashboard, FileText, ShoppingCart, FileMinus, FilePlus, Truck, Receipt,
   Users, Package, ListTree, BookOpen, Landmark, BarChart3, ShieldCheck, Settings,
   LogOut, Moon, Sun, Plus, Menu, X, Building2, Bell, User, ChevronRight,
+  CalendarClock,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCompany } from '../context/CompanyContext';
@@ -52,6 +53,8 @@ const NAV_GROUPS = [
       { to: '/plan-cuentas', label: 'Plan de cuentas', icon: ListTree },
       { to: '/asientos', label: 'Asientos contables', icon: BookOpen },
       { to: '/bancos', label: 'Bancos y conciliación', icon: Landmark },
+      { to: '/calendario-tributario', label: 'Calendario tributario', icon: CalendarClock },
+      { to: '/activos-fijos', label: 'Activos fijos', icon: Building2 },
       { to: '/reportes', label: 'Reportes', icon: BarChart3 },
     ],
   },
@@ -80,6 +83,8 @@ const PAGE_TITLES = [
   ['/plan-cuentas', 'Plan de cuentas'],
   ['/asientos', 'Asientos contables'],
   ['/bancos', 'Bancos y conciliación'],
+  ['/calendario-tributario', 'Calendario tributario'],
+  ['/activos-fijos', 'Activos fijos'],
   ['/reportes', 'Reportes'],
   ['/configuracion', 'Configuración'],
   ['/certificado', 'Certificado digital SRI'],

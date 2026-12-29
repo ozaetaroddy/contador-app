@@ -3,7 +3,7 @@ import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import {
   TrendingUp, TrendingDown, Wallet, Clock, FileWarning, Package, FileText,
   ArrowRight, RefreshCw, CalendarDays, AlertTriangle, Receipt, CircleDollarSign,
-  Activity, Target, ChevronRight, Plus, Landmark,
+  Activity, Target, ChevronRight, Plus, Landmark, CalendarClock, Building2, Calculator,
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, LineChart, Line,
@@ -17,6 +17,7 @@ import {
 } from '../components/ui';
 import {
   money, formatDate, dateInput, invoiceStatus, sriStatus, initials, number as fmtNumber, plural,
+  taxObligationType,
 } from '../lib/format';
 
 const PERIODS = [
@@ -74,6 +75,9 @@ export default function Dashboard() {
     upcoming: { invoices: [], totals: { pending: 0, count: 0 } },
     alerts: { lowStock: [], overdueInvoices: [], counts: {} },
     activity: [],
+    tax: null,
+    assetsSummary: null,
+    assetsPeriod: '',
   });
 
   const range = useMemo(() => periodRange(period), [period]);
@@ -97,15 +101,19 @@ export default function Dashboard() {
         api.get('/dashboard/upcoming-payments', { params: { days: 30, limit: 5 } }),
         api.get('/dashboard/alerts'),
         api.get('/dashboard/activity', { params: { limit: 8 } }),
+        api.get('/tax-calendar/summary', { params: { days: 45 } }),
+        api.get('/fixed-assets', { params: { limit: 1 } }),
       ]);
       const pick = (i, fallback) => (results[i].status === 'fulfilled' ? results[i].value.data : fallback);
       const kpis = pick(0, null);
       const failed = results
+        .slice(0, 7)
         .map((r, i) => (r.status === 'rejected' ? { i, reason: r.reason } : null))
         .filter(Boolean);
       if (failed.length > 0) {
         setError(errorMessage(failed[0].reason));
       }
+      const assetsData = pick(8, null);
       setData({
         kpis,
         monthly: pick(1, []) || [],
@@ -114,6 +122,9 @@ export default function Dashboard() {
         upcoming: pick(4, { invoices: [], totals: { pending: 0, count: 0 } }) || { invoices: [], totals: { pending: 0, count: 0 } },
         alerts: pick(5, { lowStock: [], overdueInvoices: [], counts: {} }) || { lowStock: [], overdueInvoices: [], counts: {} },
         activity: pick(6, { activity: [] })?.activity || [],
+        tax: pick(7, null),
+        assetsSummary: assetsData?.summary || null,
+        assetsPeriod: assetsData?.currentPeriod || '',
       });
     } finally {
       setLoading(false);
@@ -130,6 +141,8 @@ export default function Dashboard() {
   const purchases = kpis?.purchases || {};
   const totalUpcoming = data.upcoming?.totals?.pending || 0;
   const alertCount = data.alerts?.counts?.total || 0;
+  const assetsSummary = data.assetsSummary;
+  const pendingAssets = assetsSummary?.pendingThisPeriod || 0;
 
   const goInvoice = (type, id) => navigate(`${type === 'purchase' ? '/compras' : '/facturas'}/${id}`);
 
@@ -353,6 +366,166 @@ export default function Dashboard() {
                       </button>
                     </div>
                   </Alert>
+                )}
+              </CardBody>
+            </Card>
+          </div>
+
+          <div className="dashboard-grid equal">
+            <Card>
+              <CardHeader
+                title="Calendario tributario SRI"
+                subtitle={data.tax?.ruc?.personalized
+                  ? `Próximos vencimientos (${data.tax.days || 45} días) · RUC vence el día ${data.tax.ruc.dueDay}`
+                  : 'Próximos vencimientos y obligaciones vencidas'}
+                action={
+                  <Button variant="ghost" size="sm" onClick={() => navigate('/calendario-tributario')}>
+                    Ver calendario <ArrowRight size={14} />
+                  </Button>
+                }
+              />
+              <CardBody>
+                {!data.tax ? (
+                  <div className="small muted center" style={{ padding: '18px 0' }}>
+                    No se pudo cargar el calendario tributario en este momento.
+                  </div>
+                ) : (
+                  <>
+                    <div className="row wrap gap-8 mb-8">
+                      <Badge tone={data.tax.counts?.overdue > 0 ? 'danger' : 'success'}>
+                        {plural(data.tax.counts?.overdue || 0, 'vencida', 'vencidas')}
+                      </Badge>
+                      <Badge tone={data.tax.counts?.upcoming > 0 ? 'warning' : 'neutral'}>
+                        {plural(data.tax.counts?.upcoming || 0, 'próxima', 'próximas')} en {data.tax.days || 45} días
+                      </Badge>
+                    </div>
+                    {(() => {
+                      const items = [
+                        ...(data.tax.overdue || []).slice(0, 2).map((o) => ({ ...o, _overdue: true })),
+                        ...(data.tax.upcoming || []).slice(0, 5),
+                      ];
+                      if (items.length === 0) {
+                        return (
+                          <div className="small muted center" style={{ padding: '18px 0' }}>
+                            Sin obligaciones pendientes próximas. Todo al día.
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="col" style={{ gap: 0 }}>
+                          {items.map((o, i) => {
+                            const type = taxObligationType(o.type);
+                            return (
+                              <div
+                                key={o._id}
+                                className="row between"
+                                style={{
+                                  padding: '9px 0', gap: 10,
+                                  borderBottom: i < items.length - 1 ? '1px solid var(--border)' : 'none',
+                                }}
+                              >
+                                <div className="row gap-8" style={{ minWidth: 0 }}>
+                                  <span
+                                    className="stat-icon"
+                                    style={{
+                                      width: 28, height: 28, borderRadius: 8, flexShrink: 0,
+                                      background: o._overdue ? 'var(--danger-soft)' : 'var(--warning-soft)',
+                                      color: o._overdue ? 'var(--danger)' : 'var(--warning)',
+                                    }}
+                                  >
+                                    <CalendarClock size={14} />
+                                  </span>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div className="strong clamp" style={{ fontSize: 12.5 }}>{o.title}</div>
+                                    <div className="xsmall muted">
+                                      {o._overdue ? 'Vencida' : 'Vence'} {formatDate(o.dueDate)}
+                                      {o.period ? ` · ${o.period}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+                                <Badge tone={type.tone}>{type.label}</Badge>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
+              </CardBody>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title="Activos fijos y depreciación"
+                subtitle="Valor de tu cartera y cuotas por contabilizar"
+                action={
+                  <Button variant="ghost" size="sm" onClick={() => navigate('/activos-fijos')}>
+                    Ver activos <ArrowRight size={14} />
+                  </Button>
+                }
+              />
+              <CardBody>
+                {!data.assetsSummary ? (
+                  <div className="small muted center" style={{ padding: '18px 0' }}>
+                    No se pudo cargar el resumen de activos fijos.
+                  </div>
+                ) : (
+                  <>
+                    <div className="summary-box" style={{ marginBottom: 14 }}>
+                      <div className="summary-row">
+                        <span>Costo de adquisición</span>
+                        <strong>{money(assetsSummary.totalCost)}</strong>
+                      </div>
+                      <div className="summary-row">
+                        <span>Depreciación acumulada</span>
+                        <strong>{money(assetsSummary.totalAccumulated)}</strong>
+                      </div>
+                      <div className="summary-row total">
+                        <span>Valor en libros</span>
+                        <strong>{money(assetsSummary.totalBookValue)}</strong>
+                      </div>
+                    </div>
+                    {assetsSummary.totalAssets === 0 ? (
+                      <Alert tone="info" icon={Building2}>
+                        <div className="row between wrap" style={{ gap: 8 }}>
+                          <span>Aún no has registrado activos fijos.</span>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => navigate('/activos-fijos')}
+                          >
+                            Registrar activo
+                          </button>
+                        </div>
+                      </Alert>
+                    ) : pendingAssets > 0 ? (
+                      <Alert
+                        tone="warning"
+                        icon={Calculator}
+                        title={`${plural(pendingAssets, 'activo pendiente', 'activos pendientes')} de depreciar`}
+                      >
+                        <div className="row between wrap" style={{ gap: 8 }}>
+                          <span>
+                            Período {data.assetsPeriod || 'actual'} · {money(assetsSummary.pendingThisPeriodAmount)}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => navigate('/activos-fijos')}
+                          >
+                            Depreciar período
+                          </button>
+                        </div>
+                      </Alert>
+                    ) : (
+                      <Alert tone="success" icon={Building2}>
+                        {assetsSummary.totalAssets && data.assetsPeriod
+                          ? `Sin cuotas pendientes en ${data.assetsPeriod}. Cartera al día.`
+                          : 'Cartera de activos al día.'}
+                      </Alert>
+                    )}
+                  </>
                 )}
               </CardBody>
             </Card>

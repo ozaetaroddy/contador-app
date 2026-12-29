@@ -26,6 +26,8 @@ export const Products = lazyRoute(() => import('./pages/Products'));
 export const ChartOfAccounts = lazyRoute(() => import('./pages/ChartOfAccounts'));
 export const Journal = lazyRoute(() => import('./pages/Journal'));
 export const Bank = lazyRoute(() => import('./pages/Bank'));
+export const TaxCalendar = lazyRoute(() => import('./pages/TaxCalendar'));
+export const FixedAssets = lazyRoute(() => import('./pages/FixedAssets'));
 export const Reports = lazyRoute(() => import('./pages/Reports'));
 export const Certificate = lazyRoute(() => import('./pages/Certificate'));
 export const Settings = lazyRoute(() => import('./pages/Settings'));
@@ -66,6 +68,8 @@ const ROUTE_MATCHERS = [
   [/^\/plan-cuentas$/, ChartOfAccounts],
   [/^\/asientos$/, Journal],
   [/^\/bancos$/, Bank],
+  [/^\/calendario-tributario$/, TaxCalendar],
+  [/^\/activos-fijos$/, FixedAssets],
   [/^\/reportes$/, Reports],
   [/^\/configuracion$/, Settings],
   [/^\/certificado$/, Certificate],

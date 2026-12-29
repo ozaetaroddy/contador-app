@@ -99,6 +99,8 @@ const creditNoteRoutes = require('./routes/credit-note.routes');
 const debitNoteRoutes = require('./routes/debit-note.routes');
 const remissionGuideRoutes = require('./routes/remission-guide.routes');
 const sriRoutes = require('./routes/sri.routes');
+const taxCalendarRoutes = require('./routes/tax-calendar.routes');
+const fixedAssetRoutes = require('./routes/fixed-asset.routes');
 
 // Servicios y middlewares
 const { startCronJobs, processOverdueInvoices } = require('./services/cron.service');
@@ -348,6 +350,8 @@ app.use('/api/credit-notes', creditNoteRoutes);
 app.use('/api/debit-notes', debitNoteRoutes);
 app.use('/api/remission-guides', remissionGuideRoutes);
 app.use('/api/sri', sriRoutes);
+app.use('/api/tax-calendar', taxCalendarRoutes);
+app.use('/api/fixed-assets', fixedAssetRoutes);
 
 // ─── 10. Admin: trigger manual de cron ───────────────
 // 🔧 FIX 11: endpoint para forzar el proceso de vencidas
