@@ -18,6 +18,7 @@ import {
 } from '../components/ui';
 import { CreatorFooter, InfoGrid } from '../components/shared';
 import ImagePicker, { UserAvatar } from '../components/Media';
+import SriPortalVerify from '../components/SriPortalVerify';
 import { draftKey, loadDraft, useDraft } from '../hooks/useDraft';
 import {
   COMPANY_ROLES, GLOBAL_ROLES, REGIMENES, companyRoleLabel, formatDate,
@@ -817,6 +818,8 @@ function CompanyTab() {
           </CardBody>
         </Card>
       </form>
+
+      <SriPortalVerify />
 
       {isOwner && (
         <Card>

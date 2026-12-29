@@ -497,6 +497,7 @@ export function ConfirmModal({
   cancelLabel = 'Cancelar',
   tone = 'danger',
   loading = false,
+  confirmDisabled = false,
   children,
 }) {
   return (
@@ -508,7 +509,7 @@ export function ConfirmModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={loading}>{cancelLabel}</Button>
-          <Button variant={tone === 'danger' ? 'danger' : 'primary'} onClick={onConfirm} loading={loading}>
+          <Button variant={tone === 'danger' ? 'danger' : 'primary'} onClick={onConfirm} loading={loading} disabled={confirmDisabled}>
             {confirmLabel}
           </Button>
         </>
