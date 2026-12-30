@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeftRight, Boxes, CheckCircle2, Pencil, Plus, RefreshCw,
-  SlidersHorizontal, Trash2, UserX,
+  AlertTriangle, ArrowLeftRight, Boxes, CheckCircle2, Layers, Pencil, Plus, RefreshCw,
+  SlidersHorizontal, Trash2, TrendingUp, UserX,
 } from 'lucide-react';
 import api, { cleanParams, errorMessage } from '../api/client';
 import { useCompany } from '../context/CompanyContext';
@@ -489,10 +489,10 @@ export default function Products() {
         </Alert>
       )}
 
-      <div className="stats-grid" style={{ marginBottom: 16 }}>
+      <div className="stat-grid" style={{ marginBottom: 16 }}>
         <StatCard label="Valor del inventario (costo)" value={money(summary?.totalAtCost || 0)} meta={plural(summary?.productCount, 'producto con stock', 'productos con stock')} icon={Boxes} tone="blue" />
-        <StatCard label="Valor potencial de venta" value={money(summary?.totalAtPrice || 0)} meta="Stock × precio de venta" icon={Boxes} tone="green" />
-        <StatCard label="Unidades en stock" value={fmtNumber(summary?.totalUnits || 0, 2)} meta="Suma de unidades de productos activos" icon={Boxes} tone="orange" />
+        <StatCard label="Valor potencial de venta" value={money(summary?.totalAtPrice || 0)} meta="Stock × precio de venta" icon={TrendingUp} tone="green" />
+        <StatCard label="Unidades en stock" value={fmtNumber(summary?.totalUnits || 0, 2)} meta="Suma de unidades de productos activos" icon={Layers} tone="orange" />
         <StatCard label="Productos con stock bajo" value={lowStock.length} meta="Stock actual ≤ stock mínimo" icon={AlertTriangle} tone="red" />
       </div>
 
@@ -504,7 +504,7 @@ export default function Products() {
                 value={search}
                 onChange={setSearch}
                 onClear={() => setSearch('')}
-                placeholder="Buscar por nombre, código, código de barras, marca o modelo…"
+                placeholder="Buscar por nombre, código o marca…"
               />
             </div>
             <Select value={filters.type} onChange={(e) => setFilter('type', e.target.value)} aria-label="Tipo">
@@ -574,7 +574,7 @@ export default function Products() {
                     <th className="num">IVA</th>
                     <th className="num">Stock</th>
                     <th>Estado</th>
-                    <th style={{ width: 170 }}>Acciones</th>
+                    <th style={{ width: 186 }}>Acciones</th>
                   </tr>
                 </thead>
                 <tbody>

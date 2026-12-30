@@ -105,6 +105,7 @@ export default function Layout() {
   const [notifLoading, setNotifLoading] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const notifRef = useRef(null);
+  const navRef = useRef(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 6);
@@ -117,6 +118,21 @@ export default function Layout() {
     setSidebarOpen(false);
     setNotifOpen(false);
   }, [location.pathname]);
+
+  // Mantiene visible el elemento activo cuando la navegación requiere scroll
+  // (pantallas bajas o menú móvil abierto).
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const active = nav.querySelector('.nav-item.active');
+    if (!active) return;
+    const navRect = nav.getBoundingClientRect();
+    const actRect = active.getBoundingClientRect();
+    if (actRect.top < navRect.top + 6 || actRect.bottom > navRect.bottom - 6) {
+      const target = nav.scrollTop + (actRect.top - navRect.top) - (nav.clientHeight - actRect.height) / 2;
+      nav.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+    }
+  }, [location.pathname, sidebarOpen]);
 
   const loadNotifications = useCallback(async () => {
     setNotifLoading(true);
@@ -228,7 +244,7 @@ export default function Layout() {
           </button>
         )}
 
-        <nav className="sidebar-nav" aria-label="Navegación principal">
+        <nav ref={navRef} className="sidebar-nav" aria-label="Navegación principal">
           {NAV_GROUPS.map((group) => (
             <div className="nav-group" key={group.label}>
               <div className="nav-group-label">{group.label}</div>
@@ -257,8 +273,8 @@ export default function Layout() {
           <div className="sidebar-user">
             <UserAvatar user={user} size={32} />
             <div className="sidebar-user-info">
-              <strong>{user?.name || 'Usuario'}</strong>
-              <span>{user?.email}</span>
+              <strong title={user?.name || 'Usuario'}>{user?.name || 'Usuario'}</strong>
+              <span title={user?.email || ''}>{user?.email}</span>
             </div>
             <IconButton icon={LogOut} label="Cerrar sesión" onClick={handleLogout} />
           </div>

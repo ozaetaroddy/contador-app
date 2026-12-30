@@ -157,7 +157,7 @@ export default function Invoices({ type = 'sale' }) {
                 value={search}
                 onChange={setSearch}
                 onClear={() => setSearch('')}
-                placeholder="Buscar en esta página por número, contacto o RUC…"
+                placeholder="Buscar por número, contacto o RUC…"
               />
             </div>
             <Select value={filters.status} onChange={(e) => setFilter('status', e.target.value)} aria-label="Estado">

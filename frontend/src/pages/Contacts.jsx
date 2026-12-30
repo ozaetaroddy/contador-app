@@ -103,7 +103,7 @@ export default function Contacts() {
                 value={search}
                 onChange={setSearch}
                 onClear={() => setSearch('')}
-                placeholder="Buscar por nombre, RUC/cédula, correo o persona de contacto…"
+                placeholder="Buscar por nombre, RUC, correo o contacto…"
               />
             </div>
             <Select value={filters.type} onChange={(e) => setFilter('type', e.target.value)} aria-label="Tipo de contacto">

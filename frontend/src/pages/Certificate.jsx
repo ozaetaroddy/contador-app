@@ -184,7 +184,8 @@ export default function Certificate() {
                   icon={ShieldCheck}
                   tone="blue"
                   meta="Nombre registrado en el certificado"
-                  />
+                  className="is-long"
+                />
                 <StatCard
                   label="Fecha de carga"
                   value={formatDate(status.uploadedAt)}

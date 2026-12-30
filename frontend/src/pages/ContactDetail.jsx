@@ -219,7 +219,7 @@ export default function ContactDetail() {
         {contact.isRetentionAgent && <Badge tone="info">Agente de retención</Badge>}
       </div>
 
-      <div className="stats-grid" style={{ marginBottom: 18 }}>
+      <div className="stat-grid" style={{ marginBottom: 18 }}>
         <StatCard label="Ventas acumuladas" value={money(balance?.sales?.total ?? stats?.totalSales ?? 0)} meta={plural(balance?.sales?.count, 'factura de venta', 'facturas de venta')} icon={FilePlus} tone="green" />
         <StatCard label="Compras acumuladas" value={money(balance?.purchases?.total ?? stats?.totalPurchases ?? 0)} meta={plural(balance?.purchases?.count, 'factura de compra', 'facturas de compra')} icon={FileText} tone="blue" />
         <StatCard label="Por cobrar" value={money(balance?.receivable ?? 0)} meta="Saldo pendiente de clientes" icon={FileMinus} tone="orange" />
@@ -355,7 +355,7 @@ export default function ContactDetail() {
       {tab === 'facturas' && (
         <>
           {invoices.summary && (
-            <div className="stats-grid" style={{ marginTop: 14, marginBottom: 14 }}>
+            <div className="stat-grid" style={{ marginTop: 14, marginBottom: 14 }}>
               <StatCard label="Ventas" value={money(invoices.summary.sales?.total ?? 0)} meta={`${plural(invoices.summary.sales?.count, 'factura', 'facturas')} · Pendiente ${money(invoices.summary.sales?.pending ?? 0)}`} tone="green" />
               <StatCard label="Compras" value={money(invoices.summary.purchases?.total ?? 0)} meta={`${plural(invoices.summary.purchases?.count, 'factura', 'facturas')} · Pendiente ${money(invoices.summary.purchases?.pending ?? 0)}`} tone="blue" />
             </div>

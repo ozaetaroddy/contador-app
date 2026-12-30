@@ -1196,7 +1196,7 @@ export default function FixedAssets() {
                   value={search}
                   onChange={setSearch}
                   onClear={() => setSearch('')}
-                  placeholder="Buscar por código, nombre, serie, ubicación o responsable…"
+                  placeholder="Buscar por código, nombre o responsable…"
                 />
                 <Select
                   value={categoryFilter}

@@ -2515,3 +2515,234 @@ textarea {
     justify-content: center;
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Pulido integral 2026 — consistencia fina de detalle, tablas y controles
+   ══════════════════════════════════════════════════════════════════════════ */
+
+:root { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+/* Controles nativos (checkboxes, radios, selectores de fecha) */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+}
+
+.toolbar > label.row {
+  padding: 4px 2px;
+  border-radius: 8px;
+  transition: color 0.16s ease;
+}
+
+.toolbar > label.row:hover {
+  color: var(--text);
+}
+
+/* Barra lateral: navegación más compacta y desplazamiento guiado */
+.sidebar-brand {
+  padding: 20px 18px 12px;
+}
+
+.sidebar-company {
+  margin: 2px 12px 10px;
+  padding: 9px 11px;
+}
+
+.sidebar-nav {
+  padding: 4px 10px 14px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 8px, #000 calc(100% - 10px), transparent 100%);
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+  border: 0;
+  background: var(--border-strong);
+}
+
+.nav-group {
+  margin-top: 12px;
+}
+
+.nav-group-label {
+  padding: 0 11px 5px;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+.nav-item {
+  margin-bottom: 1px;
+  padding: 7px 11px;
+  font-size: 12.8px;
+}
+
+.sidebar-footer {
+  padding: 10px 12px 12px;
+}
+
+/* Tablas: acciones compactas y hover más claro */
+.table-wrap {
+  scrollbar-width: thin;
+}
+
+.table td .btn.btn-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--text-secondary);
+}
+
+.table td .btn.btn-icon:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.table td .btn.btn-icon:disabled {
+  opacity: 0.45;
+}
+
+.table tbody tr:focus-within {
+  background: rgba(37, 99, 235, 0.04);
+}
+
+[data-theme="dark"] .table tbody tr:focus-within {
+  background: rgba(107, 154, 255, 0.06);
+}
+
+.table td,
+.table th {
+  vertical-align: middle;
+}
+
+/* InfoGrid: etiquetas y valores con jerarquía real */
+.info-grid {
+  gap: 16px 22px;
+}
+
+.info-item > span,
+.info-item label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.info-item > strong,
+.info-item div {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.info-item div.muted {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+/* Pestañas: sin recortes abruptos y con mejor estado activo */
+.tabs {
+  position: relative;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs.has-overflow-left {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 24px);
+  mask-image: linear-gradient(90deg, transparent 0, #000 24px);
+}
+
+.tabs.has-overflow-right {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent 100%);
+}
+
+.tabs.has-overflow-left.has-overflow-right {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 24px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 24px, #000 calc(100% - 28px), transparent 100%);
+}
+
+.tab {
+  gap: 5px;
+  padding: 0 12px;
+}
+
+.tab svg {
+  opacity: 0.7;
+  transition: opacity 0.16s ease, color 0.16s ease;
+}
+
+.tab:hover svg {
+  opacity: 1;
+}
+
+.tab.active svg {
+  opacity: 1;
+  color: var(--accent);
+}
+
+/* Tarjetas KPI con textos largos (p. ej. titular del certificado) */
+.stat-value {
+  overflow-wrap: anywhere;
+}
+
+.stat-card.is-long .stat-value {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.38;
+  letter-spacing: -0.012em;
+}
+
+/* Filtros con Fields dentro de barras de herramientas */
+.toolbar > .field {
+  flex: 1 1 190px;
+  min-width: 170px;
+}
+
+.toolbar > .field .input,
+.toolbar > .field .select {
+  width: 100%;
+}
+
+.toolbar > .field > .field-hint {
+  max-width: 320px;
+}
+
+@media (max-width: 640px) {
+  .toolbar > .field {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .table td .btn.btn-icon {
+    width: 32px;
+    height: 32px;
+  }
+}

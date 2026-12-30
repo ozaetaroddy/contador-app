@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -267,8 +267,60 @@ export function DraftNotice({ restored, savedAt, onDiscard, label = 'Borrador re
 }
 
 export function Tabs({ tabs, value, onChange }) {
+  const listRef = useRef(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+
+  const updateEdges = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const max = el.scrollWidth - el.clientWidth;
+    const next = {
+      left: el.scrollLeft > 4,
+      right: max > 4 && el.scrollLeft < max - 4,
+    };
+    setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
+  }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return undefined;
+    updateEdges();
+    el.addEventListener('scroll', updateEdges, { passive: true });
+    let observer;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateEdges);
+      observer.observe(el);
+    }
+    window.addEventListener('resize', updateEdges);
+    return () => {
+      el.removeEventListener('scroll', updateEdges);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateEdges);
+    };
+  }, [updateEdges, tabs]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    const active = el?.querySelector('.tab.active');
+    if (!el || !active) return;
+    const listRect = el.getBoundingClientRect();
+    const tabRect = active.getBoundingClientRect();
+    if (tabRect.left < listRect.left || tabRect.right > listRect.right) {
+      const target = el.scrollLeft + (tabRect.left - listRect.left) - (listRect.width - tabRect.width) / 2;
+      el.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
+    }
+  }, [value, tabs]);
+
+  const overflowClass = edges.left && edges.right
+    ? 'has-overflow-left has-overflow-right'
+    : edges.left
+      ? 'has-overflow-left'
+      : edges.right
+        ? 'has-overflow-right'
+        : '';
+
   return (
-    <div className="tabs" role="tablist">
+    <div ref={listRef} className={cn('tabs', overflowClass)} role="tablist">
       {tabs.map((tab) => {
         const Icon = tab.icon;
         return (
@@ -521,10 +573,11 @@ export function ConfirmModal({
   );
 }
 
-export function StatCard({ label, value, icon: Icon, tone = 'blue', meta, onClick, featured = false }) {
+export function StatCard({ label, value, icon: Icon, tone = 'blue', meta, onClick, featured = false, className }) {
+  const valueTitle = typeof value === 'string' && value.length > 26 ? value : undefined;
   return (
     <div
-      className={cn('stat-card', `tone-${tone}`, featured && 'is-featured')}
+      className={cn('stat-card', `tone-${tone}`, featured && 'is-featured', className)}
       onClick={onClick}
       style={onClick ? { cursor: 'pointer' } : undefined}
       role={onClick ? 'button' : undefined}
@@ -544,7 +597,7 @@ export function StatCard({ label, value, icon: Icon, tone = 'blue', meta, onClic
           </span>
         )}
       </div>
-      <div className="stat-value">{value}</div>
+      <div className="stat-value" title={valueTitle}>{value}</div>
       {meta && <div className="stat-meta">{meta}</div>}
     </div>
   );
