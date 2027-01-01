@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -9,6 +9,7 @@ import AmbientBackdrop from './components/AmbientBackdrop';
 import Layout from './components/Layout';
 import { FullScreenLoading } from './components/ui';
 import {
+  Landing, Register, Legal,
   Login, ForgotPassword, ResetPassword, CompanySelect, Dashboard, Invoices,
   InvoiceForm, InvoiceDetail, NotesList, NoteForm, NoteDetail, RemissionGuides,
   RemissionGuideForm, RemissionGuideDetail, Retentions, RetentionForm, RetentionDetail,
@@ -24,6 +25,15 @@ function ScrollToTop() {
     window.scrollTo(0, 0);
   }, [pathname]);
   return null;
+}
+
+// La raíz muestra la landing pública a visitantes anónimos y el panel a usuarios
+// autenticados. Así el dominio principal sirve para vender sin romper la app.
+function HomeGate() {
+  const { user, loading } = useAuth();
+  if (loading) return <FullScreenLoading label="Verificando sesión…" />;
+  if (!user) return <Landing />;
+  return <Outlet />;
 }
 
 function PublicOnly({ children }) {
@@ -75,6 +85,16 @@ export default function App() {
               <BrowserRouter>
                 <ScrollToTop />
                 <Routes>
+                  <Route path="/" element={<HomeGate />}>
+                    <Route element={<RequireCompany />}>
+                      <Route index element={<Dashboard />} />
+                    </Route>
+                  </Route>
+                  <Route path="/inicio" element={<Landing />} />
+                  <Route path="/registro" element={<PublicOnly><Register /></PublicOnly>} />
+                  <Route path="/terminos" element={<Legal kind="terms" />} />
+                  <Route path="/privacidad" element={<Legal kind="privacy" />} />
+                  <Route path="/cookies" element={<Legal kind="cookies" />} />
                   <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
                   <Route path="/forgot-password" element={<PublicOnly><ForgotPassword /></PublicOnly>} />
                   <Route path="/reset-password/:token" element={<ResetPassword />} />
@@ -82,8 +102,6 @@ export default function App() {
                   <Route path="/empresas" element={<RequireAuth><CompanySelect /></RequireAuth>} />
 
                   <Route element={<RequireCompany />}>
-                    <Route path="/" element={<Dashboard />} />
-
                     <Route path="/facturas" element={<Invoices type="sale" />} />
                     <Route path="/facturas/nueva" element={<InvoiceForm type="sale" />} />
                     <Route path="/facturas/:id" element={<InvoiceDetail type="sale" />} />

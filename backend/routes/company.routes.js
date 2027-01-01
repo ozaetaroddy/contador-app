@@ -10,6 +10,7 @@ const Product = require('../models/Product');
 const User = require('../models/User');
 const { safeRegex } = require('../utils/security');
 const { isValidImageDataUrl } = require('../utils/image');
+const { limitsForPlan, isUnlimited } = require('../config/plans');
 
 const { protect } = require('../middleware/auth.middleware');
 const { requireCompany } = require('../middleware/company.middleware');
@@ -213,6 +214,22 @@ router.post('/', async (req, res, next) => {
       });
     }
 
+    const plan = req.user.plan || 'free';
+    const userLimits = req.user.planLimits || limitsForPlan(plan);
+    const ownedCount = await Company.countDocuments({
+      owner: req.user._id,
+      deletedAt: null,
+    });
+    if (!isUnlimited(userLimits.companies) && ownedCount >= userLimits.companies) {
+      return res.status(403).json({
+        message: `Tu plan actual permite administrar hasta ${userLimits.companies} empresa(s). Mejora tu plan para crear más empresas.`,
+        code: 'PLAN_LIMIT_COMPANIES',
+        limit: userLimits.companies,
+        usage: ownedCount,
+        plan,
+      });
+    }
+
     const exists = await Company.findOne({ ruc: value.ruc });
     if (exists) {
       return res.status(400).json({
@@ -243,6 +260,8 @@ router.post('/', async (req, res, next) => {
       contribuyenteEspecial: value.contribuyenteEspecial,
       agenteRetencion: value.agenteRetencion,
       settings: value.settings,
+      plan,
+      planLimits: limitsForPlan(plan),
       owner: req.user._id,
       members: [{ user: req.user._id, role: 'owner', active: true }],
       createdBy: req.user._id,
@@ -502,6 +521,19 @@ router.post(
           message: `El usuario ya es miembro con rol "${roleLabel(existing.role)}". Usa PATCH para cambiar su rol.`,
         });
       }
+
+      const userLimit = req.company.planLimits?.users ?? limitsForPlan(req.company.plan).users;
+      const memberCount = req.company.members.length || 1;
+      if (!isUnlimited(userLimit) && memberCount >= userLimit) {
+        return res.status(403).json({
+          message: `El plan de esta empresa permite hasta ${userLimit} usuario(s). Mejora el plan para añadir más miembros.`,
+          code: 'PLAN_LIMIT_USERS',
+          limit: userLimit,
+          usage: memberCount,
+          plan: req.company.plan,
+        });
+      }
+
       req.company.members.push({
         user: user._id,
         role: value.role,

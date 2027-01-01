@@ -2,6 +2,9 @@ import { lazyRoute } from './lib/lazyRoute';
 
 // Rutas cargadas bajo demanda. Cada pantalla se descarga solo cuando se necesita
 // y puede precargarse antes de navegar para evitar parpadeos.
+export const Landing = lazyRoute(() => import('./pages/Landing'), { fullScreen: true });
+export const Register = lazyRoute(() => import('./pages/Register'), { fullScreen: true });
+export const Legal = lazyRoute(() => import('./pages/Legal'), { fullScreen: true });
 export const Login = lazyRoute(() => import('./pages/Login'), { fullScreen: true });
 export const ForgotPassword = lazyRoute(() => import('./pages/ForgotPassword'), { fullScreen: true });
 export const ResetPassword = lazyRoute(() => import('./pages/ResetPassword'), { fullScreen: true });
@@ -35,6 +38,11 @@ export const Settings = lazyRoute(() => import('./pages/Settings'));
 // Patrones ordenados de más específico a más general.
 const ROUTE_MATCHERS = [
   [/^\/$/, Dashboard],
+  [/^\/inicio$/, Landing],
+  [/^\/registro$/, Register],
+  [/^\/terminos$/, Legal],
+  [/^\/privacidad$/, Legal],
+  [/^\/cookies$/, Legal],
   [/^\/login$/, Login],
   [/^\/forgot-password$/, ForgotPassword],
   [/^\/reset-password\/[^/]+$/, ResetPassword],

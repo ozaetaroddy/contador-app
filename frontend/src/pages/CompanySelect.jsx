@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   Building2, Plus, LogOut, Moon, Sun, CheckCircle2, AlertCircle, ArrowRight,
-  RefreshCw, ShieldCheck, FlaskConical, Rocket,
+  RefreshCw, ShieldCheck, FlaskConical, Rocket, CreditCard, Sparkles,
 } from 'lucide-react';
 import api, { errorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -19,6 +19,7 @@ import {
 import ImagePicker, { CompanyLogo, UserAvatar } from '../components/Media';
 import { useSessionTransition } from '../components/SessionTransition';
 import { useAppNavigate } from '../hooks/useAppNavigate';
+import { formatLimit, planName } from '../lib/plans';
 
 const EMPTY_FORM = {
   ruc: '',
@@ -59,11 +60,33 @@ export default function CompanySelect() {
   const [creatingFor, setCreatingFor] = useState(false);
   const [restored, setRestored] = useState(false);
   const [restoredAt, setRestoredAt] = useState(0);
+  const [planInfo, setPlanInfo] = useState(null);
   const draft = useDraft(draftStorageKey, { form }, { enabled: modalOpen });
 
   useEffect(() => {
     refreshCompanies();
   }, [refreshCompanies]);
+
+  useEffect(() => {
+    api.get('/auth/me/plan')
+      .then(({ data }) => setPlanInfo(data))
+      .catch(() => setPlanInfo(null));
+  }, [companies.length]);
+
+  const companyLimit = planInfo?.limits?.companies;
+  const atCompanyLimit = Boolean(planInfo)
+    && typeof companyLimit === 'number'
+    && companyLimit > 0
+    && companies.length >= companyLimit;
+
+  const openPlan = () => {
+    if (companies.length > 0) {
+      selectCompany(companies[0]);
+      navigate('/configuracion?tab=plan');
+    } else {
+      navigate('/inicio#planes');
+    }
+  };
 
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -224,9 +247,36 @@ export default function CompanySelect() {
             <Button variant="secondary" icon={RefreshCw} onClick={() => refreshCompanies()} disabled={loading}>
               Actualizar
             </Button>
-            <Button variant="primary" icon={Plus} onClick={openCreate}>Crear empresa</Button>
+            {atCompanyLimit ? (
+              <Button variant="primary" icon={Sparkles} onClick={openPlan}>Mejorar plan</Button>
+            ) : (
+              <Button variant="primary" icon={Plus} onClick={openCreate}>Crear empresa</Button>
+            )}
           </div>
         </div>
+
+        {planInfo && (
+          <div className="card" style={{ marginBottom: 18 }}>
+            <div className="row between wrap gap-12" style={{ padding: '14px 18px' }}>
+              <div className="row gap-8 wrap">
+                <Badge tone={planInfo.plan === 'business' ? 'purple' : planInfo.plan === 'pro' ? 'info' : 'neutral'}>
+                  <CreditCard size={12} /> Plan {planName(planInfo.plan)}
+                </Badge>
+                <span className="small muted">
+                  Empresas: {planInfo.usage?.companies ?? 0} / {formatLimit(planInfo.limits?.companies)}
+                </span>
+                <span className="small muted">
+                  {(planInfo.usage?.companies ?? 0) <= 1
+                    ? `Facturas de venta este mes: ${planInfo.usage?.activeCompany?.invoicesThisMonth ?? planInfo.usage?.invoicesThisMonth ?? 0} / ${formatLimit(planInfo.limits?.invoicesPerMonth)}`
+                    : `Facturas de venta por empresa: hasta ${formatLimit(planInfo.limits?.invoicesPerMonth)} al mes`}
+                </span>
+              </div>
+              <Button size="sm" variant="secondary" icon={Sparkles} onClick={openPlan}>
+                Gestionar plan
+              </Button>
+            </div>
+          </div>
+        )}
 
         {loading && companies.length === 0 ? (
           <div className="loading-inline"><Spinner /> Cargando empresas…</div>
@@ -290,27 +340,51 @@ export default function CompanySelect() {
                 </button>
               );
             })}
-            <button type="button" className="company-card add" onClick={openCreate}>
-              <span
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 13,
-                  background: 'var(--accent-soft)',
-                  color: 'var(--accent)',
-                  display: 'grid',
-                  placeItems: 'center',
-                }}
-              >
-                <Plus size={22} />
-              </span>
-              <div>
-                <div className="strong" style={{ fontSize: 14.5 }}>Crear nueva empresa</div>
-                <div className="small muted" style={{ marginTop: 3 }}>
-                  Registra un RUC nuevo y configura sus datos fiscales.
+            {atCompanyLimit ? (
+              <button type="button" className="company-card add" onClick={openPlan}>
+                <span
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 13,
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                    display: 'grid',
+                    placeItems: 'center',
+                  }}
+                >
+                  <Sparkles size={21} />
+                </span>
+                <div>
+                  <div className="strong" style={{ fontSize: 14.5 }}>Amplía tu plan</div>
+                  <div className="small muted" style={{ marginTop: 3 }}>
+                    Tu plan {planName(planInfo?.plan)} permite hasta {formatLimit(companyLimit)} empresa(s). Mejora tu plan para administrar más.
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+            ) : (
+              <button type="button" className="company-card add" onClick={openCreate}>
+                <span
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 13,
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                    display: 'grid',
+                    placeItems: 'center',
+                  }}
+                >
+                  <Plus size={22} />
+                </span>
+                <div>
+                  <div className="strong" style={{ fontSize: 14.5 }}>Crear nueva empresa</div>
+                  <div className="small muted" style={{ marginTop: 3 }}>
+                    Registra un RUC nuevo y configura sus datos fiscales.
+                  </div>
+                </div>
+              </button>
+            )}
           </div>
         )}
       </main>

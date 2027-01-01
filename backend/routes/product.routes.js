@@ -11,6 +11,7 @@ const { requireCompanyRole } = require('../middleware/admin.middleware');
 const Product = require('../models/Product');
 const StockMovement = require('../models/StockMovement');
 const stockService = require('../services/stock.service');
+const { limitsForPlan, isUnlimited } = require('../config/plans');
 
 // ─── Logger ──────────────────────────────────────────
 const log = (level, msg) => {
@@ -413,6 +414,23 @@ router.post(
         return res.status(400).json({
           message: error.details.map((d) => d.message).join(' | '),
         });
+      }
+
+      const productLimit = req.company.planLimits?.products ?? limitsForPlan(req.company.plan).products;
+      if (!isUnlimited(productLimit)) {
+        const productCount = await Product.countDocuments({
+          company: req.company._id,
+          deletedAt: null,
+        });
+        if (productCount >= productLimit) {
+          return res.status(403).json({
+            message: `El plan de esta empresa permite hasta ${productLimit} producto(s). Mejora el plan para registrar más productos.`,
+            code: 'PLAN_LIMIT_PRODUCTS',
+            limit: productLimit,
+            usage: productCount,
+            plan: req.company.plan,
+          });
+        }
       }
 
       // Validar código duplicado con mensaje claro

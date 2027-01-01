@@ -307,6 +307,19 @@ const recoveryLimiter = rateLimit({
 app.use('/api/auth/forgot-password', recoveryLimiter);
 app.use('/api/auth/reset-password', recoveryLimiter);
 
+// Limiter para registro público (evita creación masiva de cuentas)
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: parseInt(process.env.RATE_LIMIT_REGISTER || '10', 10),
+  message: {
+    message: 'Demasiados registros desde esta conexión. Intenta más tarde.',
+    code: 'RATE_LIMIT_REGISTER',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use('/api/auth/register', registerLimiter);
+
 // Limiter para renovación de sesión (evita extensión masiva de tokens)
 const refreshLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

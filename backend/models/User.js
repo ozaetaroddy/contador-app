@@ -5,6 +5,7 @@ const {
   PASSWORD_MAX_LENGTH,
   validatePasswordStrength,
 } = require('../utils/password');
+const { PLAN_LIMITS, limitsForPlan } = require('../config/plans');
 
 // ─── Constantes ──────────────────────────────────────
 const BCRYPT_ROUNDS = 12;                 // 10 → 12 (mejor seguridad en 2026)
@@ -128,6 +129,26 @@ const userSchema = new mongoose.Schema(
       index: true,
     },
 
+    // ─── Plan comercial del contador ──────────────
+    plan: {
+      type: String,
+      enum: Object.keys(PLAN_LIMITS),
+      default: 'free',
+      index: true,
+    },
+    planLimits: {
+      invoicesPerMonth: { type: Number, default: PLAN_LIMITS.free.invoicesPerMonth },
+      companies: { type: Number, default: PLAN_LIMITS.free.companies },
+      users: { type: Number, default: PLAN_LIMITS.free.users },
+      products: { type: Number, default: PLAN_LIMITS.free.products },
+    },
+    termsAcceptedAt: { type: Date },
+    termsVersion: { type: String, maxlength: 20 },
+    // Solicitud de mejora de plan (activación manual por un admin)
+    upgradeRequestedPlan: { type: String, enum: [...Object.keys(PLAN_LIMITS), null], default: null },
+    upgradeRequestedAt: { type: Date, default: null },
+    upgradeRequestNote: { type: String, maxlength: 500, default: '' },
+
     // ─── Preferencias ─────────────────────────────
     preferences: { type: preferencesSchema, default: () => ({}) },
     notifications: { type: notificationsSchema, default: () => ({}) },
@@ -190,6 +211,16 @@ userSchema.pre('save', async function () {
  */
 userSchema.pre('save', function () {
   if (this.email) this.email = this.email.toLowerCase().trim();
+  return;
+});
+
+/**
+ * Pre-save: sincronizar límites cuando cambia el plan.
+ */
+userSchema.pre('save', function () {
+  if ((this.isModified('plan') || !this.planLimits) && PLAN_LIMITS[this.plan]) {
+    this.planLimits = limitsForPlan(this.plan);
+  }
   return;
 });
 
@@ -316,6 +347,10 @@ userSchema.methods.publicInfo = function () {
     name: this.name,
     email: this.email,
     role: this.role,
+    plan: this.plan || 'free',
+    planLimits: this.planLimits || limitsForPlan(this.plan),
+    upgradeRequestedPlan: this.upgradeRequestedPlan || null,
+    upgradeRequestedAt: this.upgradeRequestedAt || null,
     active: this.active,
     emailVerified: this.emailVerified,
     lastLoginAt: this.lastLoginAt,

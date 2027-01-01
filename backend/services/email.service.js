@@ -676,6 +676,49 @@ async function sendPasswordResetEmail(user, resetToken, resetUrl) {
 }
 
 // ═══════════════════════════════════════════════════
+// Plantilla: solicitud de mejora de plan (aviso a administradores)
+// ═══════════════════════════════════════════════════
+async function sendUpgradeRequestEmail(user, plan, note = '', to = null) {
+  const recipient = to || process.env.UPGRADE_NOTIFY_EMAIL || CONFIG.replyTo;
+  if (!recipient || !user?.email) {
+    return { success: false, skipped: true, reason: 'MISSING_DATA' };
+  }
+  const planLabel = plan === 'business' ? 'Business' : 'Pro';
+  const userName = escapeHtml(user.name || 'Contador');
+  const userEmail = escapeHtml(user.email);
+  const safeNote = note ? escapeHtml(note) : '';
+
+  const bodyHtml = `
+    <p>Hola,</p>
+    <p><strong>${userName}</strong> (<a href="mailto:${userEmail}">${userEmail}</a>) solicitó mejorar su plan a <strong>${planLabel}</strong>.</p>
+    ${safeNote ? `<p style="background:#eff6ff;border-left:4px solid #2563eb;padding:12px 16px;margin:16px 0;"><strong>Mensaje:</strong><br>${safeNote}</p>` : ''}
+    <p>Para activarlo, entra a Configuración → Usuarios como administrador global y cambia el plan de esta cuenta. La activación es manual; no se ha realizado ningún cobro.</p>
+  `;
+
+  const html = wrapLayout({
+    title: `Solicitud de plan ${planLabel}`,
+    bodyHtml,
+  });
+
+  const text = [
+    'Hola,',
+    '',
+    `${user.name || 'Contador'} (${user.email}) solicitó mejorar su plan a ${planLabel}.`,
+    note ? `Mensaje: ${note}` : '',
+    '',
+    'Actívalo manualmente desde Configuración → Usuarios (rol admin global). No se ha realizado ningún cobro.',
+  ].filter(Boolean).join('\n');
+
+  return await sendEmail({
+    to: recipient,
+    replyTo: user.email,
+    subject: `Solicitud de plan ${planLabel} · ${user.email}`,
+    html,
+    text,
+  });
+}
+
+// ═══════════════════════════════════════════════════
 // Plantilla: agradecimiento por compra + comprobantes (RIDE/XML)
 // ═══════════════════════════════════════════════════
 function buildInvoiceAttachments(invoice, { ridePdfBuffer = null, xmlFirmado = null } = {}) {
@@ -855,6 +898,7 @@ module.exports = {
   sendOverdueInvoiceEmail,
   sendWelcomeEmail,
   sendPasswordResetEmail,
+  sendUpgradeRequestEmail,
   sendInvoiceAuthorizedEmail,
   sendInvoiceThankYouEmail,
   testConnection,

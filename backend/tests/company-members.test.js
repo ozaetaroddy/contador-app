@@ -7,6 +7,7 @@ const { createTestCompany, createUser } = require('./helpers/fixtures');
 
 const { signToken } = require('../middleware/auth.middleware');
 const companyRoutes = require('../routes/company.routes');
+const Company = require('../models/Company');
 
 describe('Miembros de empresa', () => {
   let db;
@@ -21,6 +22,12 @@ describe('Miembros de empresa', () => {
     const created = await createTestCompany();
     owner = created.user;
     company = created.company;
+    // El plan gratuito permite 1 solo usuario por empresa; este test valida
+    // altas de miembros con un plan que habilita varios usuarios.
+    await Company.updateOne(
+      { _id: company._id },
+      { $set: { plan: 'pro', planLimits: { invoicesPerMonth: 500, companies: 3, users: 3, products: 1000 } } }
+    );
     memberUser = await createUser({ name: 'María Asistente' });
     token = signToken(owner._id);
     server = await startTestServer('/api/companies', companyRoutes);

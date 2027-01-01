@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useAppNavigate as useNavigate } from '../hooks/useAppNavigate';
 import {
-  AlertTriangle, ArrowRightLeft, Bell, Building2, CheckCircle2, Clock, Globe,
+  AlertTriangle, ArrowRightLeft, Bell, Building2, CheckCircle2, Clock, CreditCard, Globe,
   Key, Lock, Mail, MapPin, Palette, Pencil, Phone, Plus, RefreshCw, Save,
-  Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Trash2,
+  Search, Settings as SettingsIcon, ShieldCheck, SlidersHorizontal, Sparkles, Trash2,
   User, UserPlus, UserX, Users,
 } from 'lucide-react';
 import api, { cleanParams, errorMessage, session } from '../api/client';
@@ -13,8 +14,8 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import {
   Alert, Badge, Button, Card, CardBody, Checkbox, ConfirmModal, DraftNotice, EmptyState,
-  Field, Input, Loading, Modal, PageHeader, Pagination, SearchInput, Select,
-  Spinner, Switch, Tabs, Textarea,
+  Field, Input, Loading, Modal, PageHeader, Pagination, ProgressBar, SearchInput,
+  Select, Spinner, Switch, Tabs, Textarea,
 } from '../components/ui';
 import { CreatorFooter, InfoGrid } from '../components/shared';
 import ImagePicker, { UserAvatar } from '../components/Media';
@@ -25,6 +26,9 @@ import {
   formatDateTime, globalRoleLabel, initials, isEmail, onlyDigits, plural, regimenLabel,
 } from '../lib/format';
 import { PASSWORD_HINT, validatePassword } from '../lib/password';
+import {
+  PLAN_BY_ID, PLAN_CATALOG, PRICE_NOTE, formatLimit, formatPrice, planName,
+} from '../lib/plans';
 
 /* ═══════════════════════════ PERFIL ═══════════════════════════ */
 const profileToForm = (user) => ({
@@ -1462,11 +1466,298 @@ function PreferencesTab() {
   );
 }
 
+/* ═══════════════════════════ PLAN (SUSCRIPCIÓN) ═══════════════════════════ */
+function UsageRow({ label, used, limit }) {
+  const unlimited = typeof limit === 'number' && limit < 0;
+  const safeUsed = Number(used) || 0;
+  const pct = unlimited ? 0 : limit > 0 ? Math.min(100, Math.round((safeUsed / limit) * 100)) : 0;
+  const tone = unlimited ? 'green' : pct >= 100 ? 'red' : pct >= 80 ? 'orange' : 'blue';
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+      <div className="row between" style={{ gap: 10 }}>
+        <span className="small strong">{label}</span>
+        <span className="small muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {safeUsed.toLocaleString('es-EC')} / {unlimited ? 'Ilimitado' : formatLimit(limit)}
+        </span>
+      </div>
+      <ProgressBar value={pct} tone={tone} />
+    </div>
+  );
+}
+
+function PlanTab() {
+  const { user, updateUserLocal, refreshUser } = useAuth();
+  const { activeCompany } = useCompany();
+  const toast = useToast();
+
+  const [info, setInfo] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [targetPlan, setTargetPlan] = useState('');
+  const [note, setNote] = useState('');
+  const [requesting, setRequesting] = useState(false);
+  const [requestError, setRequestError] = useState('');
+
+  const currentPlan = info?.plan || user?.plan || 'free';
+  const catalog = PLAN_BY_ID[currentPlan] || PLAN_CATALOG[0];
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await api.get('/auth/me/plan');
+      setInfo(data);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeCompany?._id]);
+
+  useEffect(() => {
+    load();
+    refreshUser();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
+
+  const limits = info?.limits || user?.planLimits || catalog.limits;
+  const usage = info?.usage || {};
+  const activeUsage = usage.activeCompany;
+  const availableUpgrades = PLAN_CATALOG.filter((p) => p.id !== 'free' && p.id !== currentPlan);
+
+  useEffect(() => {
+    if (targetPlan && (targetPlan === currentPlan || targetPlan === 'free')) {
+      setTargetPlan('');
+    }
+  }, [currentPlan, targetPlan]);
+
+  const requestUpgrade = async () => {
+    if (!targetPlan) {
+      setRequestError('Selecciona el plan que deseas activar.');
+      return;
+    }
+    setRequesting(true);
+    setRequestError('');
+    try {
+      const { data } = await api.post('/auth/me/upgrade-request', {
+        plan: targetPlan,
+        note: note.trim(),
+      });
+      if (data?.user) updateUserLocal(data.user);
+      toast.success(data?.message || 'Solicitud enviada.');
+      setNote('');
+      await load();
+    } catch (err) {
+      setRequestError(errorMessage(err));
+    } finally {
+      setRequesting(false);
+    }
+  };
+
+  return (
+    <>
+      <Alert tone="info" style={{ marginBottom: 14 }}>
+        El plan se aplica a tu cuenta de contador: define cuántas empresas administras y los límites de cada una (usuarios, productos y facturas de venta al mes). La activación de los planes de pago es manual; no se realizan cobros automáticos.
+      </Alert>
+
+      {user?.upgradeRequestedPlan && (
+        <Alert tone="info" title={`Solicitud pendiente: plan ${planName(user.upgradeRequestedPlan)}`} style={{ marginBottom: 14 }}>
+          Registramos tu solicitud{user.upgradeRequestedAt ? ` el ${formatDateTime(user.upgradeRequestedAt)}` : ''}. Un administrador activará el plan y se comunicará contigo para coordinar el pago.
+        </Alert>
+      )}
+
+      {error && <Alert tone="danger" style={{ marginBottom: 14 }}>{error}</Alert>}
+
+      <Card style={{ marginBottom: 16 }}>
+        <div className="card-header bordered">
+          <div>
+            <h2 className="card-title">Plan actual: {catalog.name}</h2>
+            <p className="card-subtitle">{catalog.tagline}</p>
+          </div>
+          <div className="row gap-8">
+            <Badge tone={currentPlan === 'business' ? 'purple' : currentPlan === 'pro' ? 'info' : 'neutral'}>
+              <CreditCard size={12} /> {formatPrice(catalog.price)}{catalog.price === 0 ? '' : ' USD / mes'}
+            </Badge>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={RefreshCw}
+              onClick={() => { load(); refreshUser(); }}
+              loading={loading}
+            >
+              Actualizar
+            </Button>
+          </div>
+        </div>
+        <CardBody>
+          {loading && !info ? (
+            <div className="loading-inline"><Spinner /> Cargando consumo…</div>
+          ) : (
+            <div className="form-grid">
+              <UsageRow label="Empresas administradas" used={usage.companies || 0} limit={limits.companies} />
+              <UsageRow
+                label={`Facturas de venta este mes${activeUsage ? ' (empresa activa)' : ''}`}
+                used={activeUsage?.invoicesThisMonth ?? usage.invoicesThisMonth ?? 0}
+                limit={limits.invoicesPerMonth}
+              />
+              <UsageRow
+                label={`Productos${activeUsage ? ' (empresa activa)' : ''}`}
+                used={activeUsage?.products || 0}
+                limit={limits.products}
+              />
+              <UsageRow
+                label={`Usuarios${activeUsage ? ' (empresa activa)' : ''}`}
+                used={activeUsage?.users || 1}
+                limit={limits.users}
+              />
+            </div>
+          )}
+          <p className="small muted" style={{ marginTop: 14, marginBottom: 0 }}>
+            El límite de facturas de venta es mensual por empresa y se reinicia el primer día de cada mes. Los límites de productos y usuarios corresponden a la empresa activa.
+          </p>
+        </CardBody>
+      </Card>
+
+      {currentPlan !== 'business' && (
+        <Card style={{ marginBottom: 16 }}>
+          <div className="card-header bordered">
+            <div>
+              <h2 className="card-title">Mejorar plan</h2>
+              <p className="card-subtitle">Elige el plan que necesitas y envía tu solicitud. Un administrador lo activa y coordina el pago contigo.</p>
+            </div>
+            <Badge tone="info"><Sparkles size={12} /> Activación manual</Badge>
+          </div>
+          <CardBody>
+            {requestError && <Alert tone="danger" style={{ marginBottom: 14 }}>{requestError}</Alert>}
+            {user?.role === 'admin' && (
+              <Alert tone="info" style={{ marginBottom: 14 }}>
+                Como administrador global puedes activar o cambiar el plan de cualquier usuario desde Configuración → Usuarios → Editar usuario.
+              </Alert>
+            )}
+            <div className="form-grid">
+              <Field
+                label="Plan que deseas"
+                required
+                hint={`Plan actual: ${catalog.name}. ${PRICE_NOTE}`}
+              >
+                <Select value={targetPlan} onChange={(e) => setTargetPlan(e.target.value)}>
+                  <option value="">Selecciona un plan…</option>
+                  {availableUpgrades.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {formatPrice(p.price)} USD / mes
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field
+                label="Mensaje para el administrador"
+                optional
+                hint="Cuéntanos cuántas empresas o usuarios necesitas para ayudarte a elegir el plan adecuado."
+              >
+                <Textarea
+                  rows={2}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  maxLength={500}
+                  placeholder="Ej. Somos un estudio con 4 empresas y 2 asistentes."
+                />
+              </Field>
+            </div>
+
+            {targetPlan && PLAN_BY_ID[targetPlan] && (
+              <div className="card" style={{ marginBottom: 14, background: 'var(--bg-secondary)' }}>
+                <CardBody>
+                  <div className="row between" style={{ marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
+                    <span className="strong">Plan {PLAN_BY_ID[targetPlan].name}</span>
+                    <span className="small muted">{formatPrice(PLAN_BY_ID[targetPlan].price)} USD / mes</span>
+                  </div>
+                  <InfoGrid
+                    items={[
+                      { label: 'Empresas', value: formatLimit(PLAN_BY_ID[targetPlan].limits.companies) },
+                      { label: 'Usuarios por empresa', value: formatLimit(PLAN_BY_ID[targetPlan].limits.users) },
+                      { label: 'Facturas de venta al mes', value: formatLimit(PLAN_BY_ID[targetPlan].limits.invoicesPerMonth) },
+                      { label: 'Productos por empresa', value: formatLimit(PLAN_BY_ID[targetPlan].limits.products) },
+                    ]}
+                  />
+                </CardBody>
+              </div>
+            )}
+
+            <Button
+              variant="primary"
+              icon={Sparkles}
+              loading={requesting}
+              onClick={requestUpgrade}
+            >
+              {user?.upgradeRequestedPlan === targetPlan && targetPlan
+                ? 'Reenviar solicitud del plan ' + planName(targetPlan)
+                : 'Solicitar activación del plan'}
+            </Button>
+          </CardBody>
+        </Card>
+      )}
+
+      {currentPlan === 'business' && (
+        <Alert tone="success" title="Tienes el plan Business" style={{ marginBottom: 16 }}>
+          Tu cuenta no tiene límites de empresas, usuarios, productos ni facturas de venta mensuales. Gracias por confiar en ContadorApp.
+        </Alert>
+      )}
+
+      <Card>
+        <div className="card-header bordered">
+          <div>
+            <h2 className="card-title">Comparativa de planes</h2>
+            <p className="card-subtitle">Todos los planes incluyen facturación electrónica, contabilidad, inventario, bancos, calendario tributario y reportes.</p>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Límite</th>
+                {PLAN_CATALOG.map((p) => (
+                  <th key={p.id} style={{ textAlign: 'center' }}>
+                    {p.name}
+                    {p.id === currentPlan ? ' · actual' : ''}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ['Empresas administradas', 'companies'],
+                ['Usuarios por empresa', 'users'],
+                ['Facturas de venta al mes', 'invoicesPerMonth'],
+                ['Productos por empresa', 'products'],
+              ].map(([label, key]) => (
+                <tr key={key}>
+                  <td className="strong" style={{ fontWeight: 550 }}>{label}</td>
+                  {PLAN_CATALOG.map((p) => (
+                    <td key={p.id} style={{ textAlign: 'center' }}>{formatLimit(p.limits[key])}</td>
+                  ))}
+                </tr>
+              ))}
+              <tr>
+                <td className="strong" style={{ fontWeight: 550 }}>Precio de lanzamiento</td>
+                {PLAN_CATALOG.map((p) => (
+                  <td key={p.id} style={{ textAlign: 'center' }}>
+                    {formatPrice(p.price)}{p.price === 0 ? '' : ' USD / mes'}
+                  </td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </>
+  );
+}
+
 /* ═══════════════════════════ USUARIOS (ADMIN GLOBAL) ═══════════════════════════ */
 function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
   const toast = useToast();
   const editing = Boolean(editingUser?._id);
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'accountant', phone: '', mobile: '', active: true });
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'accountant', plan: 'free', phone: '', mobile: '', active: true });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -1479,12 +1770,13 @@ function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
         email: editingUser.email || '',
         password: '',
         role: editingUser.role || 'accountant',
+        plan: editingUser.plan || 'free',
         phone: editingUser.phone || '',
         mobile: editingUser.mobile || '',
         active: editingUser.active !== false,
       });
     } else {
-      setForm({ name: '', email: '', password: '', role: 'accountant', phone: '', mobile: '', active: true });
+      setForm({ name: '', email: '', password: '', role: 'accountant', plan: 'free', phone: '', mobile: '', active: true });
     }
   }, [open, editing, editingUser]);
 
@@ -1518,12 +1810,15 @@ function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
         const payload = {
           name: form.name.trim(),
           role: form.role,
+          plan: form.plan,
           phone: form.phone.trim(),
           mobile: form.mobile.trim(),
           active: Boolean(form.active),
         };
         await api.patch(`/auth/users/${editingUser._id}`, payload);
-        toast.success('Usuario actualizado correctamente.');
+        toast.success(form.plan !== (editingUser.plan || 'free')
+          ? `Usuario actualizado. Plan activado: ${planName(form.plan)}.`
+          : 'Usuario actualizado correctamente.');
       } else {
         const payload = {
           name: form.name.trim(),
@@ -1601,6 +1896,20 @@ function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
               {GLOBAL_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </Select>
           </Field>
+          {editing && (
+            <Field
+              label="Plan comercial"
+              hint="Define empresas administradas, usuarios por empresa, productos y facturas de venta al mes. Al cambiarlo se sincronizan las empresas del usuario y se limpia cualquier solicitud pendiente."
+            >
+              <Select value={form.plan} onChange={(e) => set('plan', e.target.value)}>
+                {PLAN_CATALOG.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}{p.price === 0 ? ' (sin costo)' : ` — ${formatPrice(p.price)} USD / mes`}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <Field label="Teléfono fijo" optional hint="Teléfono de contacto (opcional, máx. 30 caracteres).">
             <Input value={form.phone} onChange={(e) => set('phone', e.target.value)} maxLength={30} />
           </Field>
@@ -1687,11 +1996,21 @@ function UsersTab() {
     }
   };
 
+  const pendingUpgrades = rows.filter((u) => u.upgradeRequestedPlan);
+
   return (
     <>
       <Alert tone="info" style={{ marginBottom: 14 }}>
-        Como administrador del sistema puedes crear usuarios, asignar roles globales, activarlos o desactivarlos. Para dar acceso a una empresa, añade el usuario como miembro desde la pestaña «Miembros» de esa empresa (requiere ser propietario).
+        Como administrador del sistema puedes crear usuarios, asignar roles globales, activarlos o desactivarlos y activar planes comerciales. Para dar acceso a una empresa, añade el usuario como miembro desde la pestaña «Miembros» de esa empresa (requiere ser propietario).
       </Alert>
+
+      {pendingUpgrades.length > 0 && (
+        <Alert tone="warning" style={{ marginBottom: 14 }} icon={AlertTriangle}>
+          Hay {plural(pendingUpgrades.length, 'solicitud pendiente', 'solicitudes pendientes')} de mejora de plan:{' '}
+          {pendingUpgrades.map((u) => `${u.name || u.email} → ${planName(u.upgradeRequestedPlan)}`).join('; ')}.
+          Abre «Editar usuario» para activar el plan solicitado. Recuerda coordinar el pago con el cliente.
+        </Alert>
+      )}
 
       <Card style={{ marginBottom: 14 }}>
         <CardBody>
@@ -1759,6 +2078,7 @@ function UsersTab() {
                     <th>Usuario</th>
                     <th>Correo</th>
                     <th>Rol global</th>
+                    <th>Plan</th>
                     <th>Estado</th>
                     <th>Último acceso</th>
                     <th style={{ width: 100 }}>Acciones</th>
@@ -1785,6 +2105,20 @@ function UsersTab() {
                         <Badge tone={u.role === 'admin' ? 'purple' : u.role === 'accountant' ? 'info' : 'neutral'}>
                           {globalRoleLabel(u.role)}
                         </Badge>
+                      </td>
+                      <td>
+                        <div className="row gap-8" style={{ flexWrap: 'wrap' }}>
+                          <Badge tone={u.plan === 'business' ? 'purple' : u.plan === 'pro' ? 'info' : 'neutral'}>
+                            {planName(u.plan)}
+                          </Badge>
+                          {u.upgradeRequestedPlan && (
+                            <Badge tone="warning" style={{ cursor: 'help' }}>
+                              <span title={u.upgradeRequestNote || 'Solicitud de mejora de plan'}>
+                                Solicitó {planName(u.upgradeRequestedPlan)}
+                              </span>
+                            </Badge>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <Badge tone={u.active === false ? 'warning' : 'success'}>
@@ -1856,13 +2190,20 @@ function UsersTab() {
 /* ═══════════════════════════ PÁGINA ═══════════════════════════ */
 export default function Settings() {
   const { user } = useAuth();
-  const [tab, setTab] = useState('profile');
+  const location = useLocation();
   const isGlobalAdmin = user?.role === 'admin';
+  const initialTab = (() => {
+    const requested = new URLSearchParams(location.search).get('tab');
+    const allowed = ['profile', 'company', 'members', 'plan', 'preferences', ...(isGlobalAdmin ? ['users'] : [])];
+    return allowed.includes(requested) ? requested : 'profile';
+  })();
+  const [tab, setTab] = useState(initialTab);
 
   const tabs = [
     { value: 'profile', label: 'Perfil', icon: User },
     { value: 'company', label: 'Empresa', icon: Building2 },
     { value: 'members', label: 'Miembros', icon: Users },
+    { value: 'plan', label: 'Plan', icon: CreditCard },
     { value: 'preferences', label: 'Preferencias', icon: Bell },
     ...(isGlobalAdmin ? [{ value: 'users', label: 'Usuarios', icon: ShieldCheck }] : []),
   ];
@@ -1871,7 +2212,7 @@ export default function Settings() {
     <>
       <PageHeader
         title="Configuración"
-        subtitle="Gestiona tu perfil, los datos fiscales de la empresa activa, el equipo, tus preferencias y (si eres administrador global) las cuentas de usuario."
+        subtitle="Gestiona tu perfil, los datos fiscales de la empresa activa, el equipo, tu plan, tus preferencias y (si eres administrador global) las cuentas de usuario."
       />
 
       <Tabs value={tab} onChange={setTab} tabs={tabs} />
@@ -1879,6 +2220,7 @@ export default function Settings() {
       {tab === 'profile' && <ProfileTab />}
       {tab === 'company' && <CompanyTab />}
       {tab === 'members' && <MembersTab />}
+      {tab === 'plan' && <PlanTab />}
       {tab === 'preferences' && <PreferencesTab />}
       {tab === 'users' && isGlobalAdmin && <UsersTab />}
 

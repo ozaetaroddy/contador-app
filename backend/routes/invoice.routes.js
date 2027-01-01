@@ -16,6 +16,7 @@ const StockMovement = require('../models/StockMovement');
 const Contact = require('../models/Contact');
 const stockService = require('../services/stock.service');
 const accounting = require('../services/accounting.service');
+const { limitsForPlan, isUnlimited, startOfCurrentMonth } = require('../config/plans');
 
 // ─── Logger ──────────────────────────────────────────
 const log = (level, msg) => {
@@ -456,6 +457,30 @@ router.post(
       }
 
       validateItemsCoherence(value.items);
+
+      // Límite mensual de facturas de venta según el plan de la empresa.
+      if (value.type === 'sale') {
+        const invoiceLimit = req.company.planLimits?.invoicesPerMonth
+          ?? limitsForPlan(req.company.plan).invoicesPerMonth;
+        if (!isUnlimited(invoiceLimit)) {
+          const monthStart = startOfCurrentMonth();
+          const used = await Invoice.countDocuments({
+            company: req.company._id,
+            type: 'sale',
+            deletedAt: null,
+            createdAt: { $gte: monthStart },
+          });
+          if (used >= invoiceLimit) {
+            return res.status(403).json({
+              message: `Alcanzaste el límite de ${invoiceLimit} factura(s) de venta este mes según tu plan. Mejora tu plan para seguir emitiendo.`,
+              code: 'PLAN_LIMIT_INVOICES',
+              limit: invoiceLimit,
+              usage: used,
+              plan: req.company.plan,
+            });
+          }
+        }
+      }
 
       // 🔧 FIX 8: validar contacto
       const contact = await validateContact(value.contact, value.type, req.company._id);

@@ -14,11 +14,7 @@ const REGIMENES = {
   rise: { obligadoContabilidad: false, rimpe: true },
 };
 
-const PLAN_LIMITS = {
-  free: { invoicesPerMonth: 50, companies: 1, users: 1, products: 100 },
-  pro: { invoicesPerMonth: 500, companies: 3, users: 3, products: 1000 },
-  business: { invoicesPerMonth: -1, companies: -1, users: -1, products: -1 }, // -1 = ilimitado
-};
+const { PLAN_LIMITS, limitsForPlan } = require('../config/plans');
 
 // ─── Helpers de validación ───────────────────────────
 /**
@@ -289,14 +285,8 @@ companySchema.pre('save', function () {
 
 // 3. Sincronizar planLimits cuando cambia el plan
 companySchema.pre('save', function () {
-  if (this.isModified('plan') && PLAN_LIMITS[this.plan]) {
-    const limits = PLAN_LIMITS[this.plan];
-    this.planLimits = {
-      invoicesPerMonth: limits.invoicesPerMonth,
-      companies: limits.companies,
-      users: limits.users,
-      products: limits.products,
-    };
+  if ((this.isModified('plan') || !this.planLimits) && PLAN_LIMITS[this.plan]) {
+    this.planLimits = limitsForPlan(this.plan);
   }
   return;
 });

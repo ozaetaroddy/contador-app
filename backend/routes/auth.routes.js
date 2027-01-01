@@ -16,7 +16,10 @@ const { safeRegex } = require('../utils/security');
 const { isValidImageDataUrl } = require('../utils/image');
 const { protect, signToken } = require('../middleware/auth.middleware');
 const { requireAdmin } = require('../middleware/admin.middleware');
-const { sendPasswordResetEmail } = require('../services/email.service');
+const { sendPasswordResetEmail, sendWelcomeEmail, sendUpgradeRequestEmail } = require('../services/email.service');
+const { PLAN_KEYS, PLAN_LIMITS, limitsForPlan, startOfCurrentMonth } = require('../config/plans');
+const Invoice = require('../models/Invoice');
+const Product = require('../models/Product');
 
 // ─── Helpers ────────────────────────────────────────
 const log = (level, msg) => {
@@ -58,6 +61,18 @@ const loginSchema = Joi.object({
   email: Joi.string().email().required(),
   password: Joi.string().required(),
 });
+
+const registerSchema = Joi.object({
+  name: Joi.string().min(2).max(100).required(),
+  email: Joi.string().email().required(),
+  password: passwordJoi(),
+  acceptTerms: Joi.boolean().valid(true).required().messages({
+    'any.only': 'Debes aceptar los términos y la política de privacidad para crear tu cuenta.',
+    'any.required': 'Debes aceptar los términos y la política de privacidad para crear tu cuenta.',
+  }),
+});
+
+const TERMS_VERSION = '2026-12';
 
 const createUserSchema = Joi.object({
   name: Joi.string().min(2).max(100).required(),
@@ -125,6 +140,7 @@ const resetPasswordSchema = Joi.object({
 const updateUserSchema = Joi.object({
   name: Joi.string().min(2).max(100).optional(),
   role: Joi.string().valid('admin', 'accountant', 'viewer').optional(),
+  plan: Joi.string().valid(...PLAN_KEYS).optional(),
   active: Joi.boolean().optional(),
   phone: Joi.string().allow('').max(30).optional(),
   mobile: Joi.string().allow('').max(30).optional(),
@@ -149,12 +165,25 @@ const updateNotificationsSchema = Joi.object({
   monthlyReport: Joi.boolean().optional(),
 }).min(1);
 
+const upgradeRequestSchema = Joi.object({
+  plan: Joi.string().valid('pro', 'business').required().messages({
+    'any.only': 'Solo puedes solicitar los planes Pro o Business.',
+    'any.required': 'Selecciona el plan que deseas.',
+  }),
+  note: Joi.string().allow('').max(500).optional(),
+});
+
 // ─── Serializer de usuario (para respuestas) ────────
 const serializeUser = (user) => ({
   id: user._id,
   name: user.name,
   email: user.email,
   role: user.role,
+  plan: user.plan || 'free',
+  planLimits: user.planLimits || limitsForPlan(user.plan || 'free'),
+  upgradeRequestedPlan: user.upgradeRequestedPlan || null,
+  upgradeRequestedAt: user.upgradeRequestedAt || null,
+  upgradeRequestNote: user.upgradeRequestNote || '',
   phone: user.phone,
   mobile: user.mobile,
   avatarUrl: user.avatarUrl,
@@ -165,6 +194,201 @@ const serializeUser = (user) => ({
   notifications: user.notifications,
   lastLoginAt: user.lastLoginAt,
   createdAt: user.createdAt,
+});
+
+// ═══════════════════════════════════════════════════
+// POST /api/auth/register — registro público de contadores
+// ═══════════════════════════════════════════════════
+router.post('/register', async (req, res, next) => {
+  try {
+    const { error, value } = registerSchema.validate(req.body, { abortEarly: false });
+    if (error) {
+      return res.status(400).json({
+        message: error.details.map((d) => d.message).join(' | '),
+      });
+    }
+
+    const email = value.email.toLowerCase().trim();
+    if (await User.emailExists(email)) {
+      return res.status(400).json({
+        message: 'Ya existe una cuenta con este correo electrónico.',
+        code: 'EMAIL_IN_USE',
+      });
+    }
+
+    // El rol y el plan nunca se aceptan desde el cliente: todo registro nuevo
+    // nace como contador con plan gratuito.
+    const user = await User.create({
+      name: value.name.trim(),
+      email,
+      password: value.password,
+      role: 'accountant',
+      plan: 'free',
+      planLimits: limitsForPlan('free'),
+      termsAcceptedAt: new Date(),
+      termsVersion: TERMS_VERSION,
+    });
+
+    await user.registerSuccessfulLogin(getClientIp(req));
+    const token = signToken(user._id);
+    log('info', `Registro público: ${user.email} plan=${user.plan}`);
+
+    // Correo de bienvenida best-effort: no bloquea ni hace fallar el registro.
+    try {
+      await sendWelcomeEmail(user);
+    } catch (mailErr) {
+      log('warn', `No se pudo enviar bienvenida a ${user.email}: ${mailErr.message}`);
+    }
+
+    res.status(201).json({
+      message: 'Cuenta creada correctamente.',
+      token,
+      user: serializeUser(user),
+      companies: [],
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({
+        message: 'Ya existe una cuenta con este correo electrónico.',
+        code: 'EMAIL_IN_USE',
+      });
+    }
+    next(error);
+  }
+});
+
+// ═══════════════════════════════════════════════════
+// GET /api/auth/me/plan — plan, límites y uso del contador
+// ═══════════════════════════════════════════════════
+router.get('/me/plan', protect, async (req, res, next) => {
+  try {
+    const user = req.user;
+    const plan = user.plan || 'free';
+    const limits = user.planLimits || limitsForPlan(plan);
+    const ownedCompanies = await Company.find({
+      owner: user._id,
+      deletedAt: null,
+    }).select('_id').lean();
+    const ownedIds = ownedCompanies.map((c) => c._id);
+
+    const start = startOfCurrentMonth();
+    const countInvoices = (companyIds) => (companyIds.length
+      ? Invoice.countDocuments({
+        company: { $in: companyIds },
+        type: 'sale',
+        deletedAt: null,
+        createdAt: { $gte: start },
+      })
+      : Promise.resolve(0));
+
+    // Uso de la empresa activa (si el cliente envía X-Company-Id y es miembro)
+    let activeCompanyUsage = null;
+    const rawCompanyId = req.headers['x-company-id'];
+    if (rawCompanyId && mongoose.Types.ObjectId.isValid(rawCompanyId)) {
+      const company = await Company.findOne({
+        _id: rawCompanyId,
+        deletedAt: null,
+        $or: [
+          { owner: user._id },
+          { members: { $elemMatch: { user: user._id, active: { $ne: false } } } },
+        ],
+      }).select('_id').lean();
+      if (company) {
+        const [products, fullCompany, activeInvoices] = await Promise.all([
+          Product.countDocuments({ company: company._id, deletedAt: null }),
+          Company.findById(company._id).select('members').lean(),
+          countInvoices([company._id]),
+        ]);
+        const memberIds = new Set((fullCompany?.members || []).map((m) => String(m.user)));
+        activeCompanyUsage = {
+          companyId: company._id,
+          products,
+          productsTotal: products,
+          invoicesThisMonth: activeInvoices,
+          users: memberIds.size || 1,
+        };
+      }
+    }
+
+    // El límite de facturas es por empresa. Si hay empresa activa devolvemos su
+    // consumo; si no, el total de las empresas propias (útil en el selector de
+    // empresa cuando la cuenta solo tiene una).
+    const invoicesThisMonth = activeCompanyUsage
+      ? activeCompanyUsage.invoicesThisMonth
+      : await countInvoices(ownedIds);
+
+    res.json({
+      plan,
+      planName: plan,
+      limits,
+      usage: {
+        companies: ownedIds.length,
+        invoicesThisMonth,
+        activeCompany: activeCompanyUsage,
+      },
+      periodStart: start,
+      plans: PLAN_KEYS.reduce((acc, key) => {
+        acc[key] = limitsForPlan(key);
+        return acc;
+      }, {}),
+      currentPlanLimits: PLAN_LIMITS[plan] || PLAN_LIMITS.free,
+    });
+  } catch (error) { next(error); }
+});
+
+// ═══════════════════════════════════════════════════
+// POST /api/auth/me/upgrade-request — solicitar mejora de plan
+// La activación es manual: un admin global cambia el plan desde Usuarios.
+// ═══════════════════════════════════════════════════
+router.post('/me/upgrade-request', protect, async (req, res, next) => {
+  try {
+    const { error, value } = upgradeRequestSchema.validate(req.body, { abortEarly: false });
+    if (error) {
+      return res.status(400).json({
+        message: error.details.map((d) => d.message).join(' | '),
+      });
+    }
+    const currentPlan = req.user.plan || 'free';
+    if (currentPlan === value.plan || currentPlan === 'business') {
+      return res.status(400).json({
+        message: currentPlan === 'business'
+          ? 'Ya tienes el plan Business, el más completo.'
+          : 'Ya tienes ese plan activo.',
+        code: 'PLAN_ALREADY_ACTIVE',
+      });
+    }
+
+    const user = await User.findById(req.user._id);
+    if (!user) return res.status(404).json({ message: 'Usuario no encontrado' });
+
+    user.upgradeRequestedPlan = value.plan;
+    user.upgradeRequestedAt = new Date();
+    user.upgradeRequestNote = (value.note || '').trim();
+    await user.save();
+
+    // Aviso por correo a los administradores globales (best-effort).
+    try {
+      const admins = await User.find({
+        role: 'admin',
+        active: true,
+        deletedAt: null,
+      }).select('email').lean();
+      const recipients = admins.map((a) => a.email).filter(Boolean);
+      const override = process.env.UPGRADE_NOTIFY_EMAIL;
+      const targets = override ? [override] : recipients;
+      await Promise.all(
+        targets.map((to) => sendUpgradeRequestEmail(user, value.plan, user.upgradeRequestNote, to))
+      );
+    } catch (mailErr) {
+      log('warn', `No se pudo notificar solicitud de plan: ${mailErr.message}`);
+    }
+
+    log('info', `Solicitud de plan ${value.plan} de ${user.email}`);
+    res.json({
+      message: 'Solicitud enviada. Un administrador activará tu nuevo plan y se comunicará contigo.',
+      user: serializeUser(user),
+    });
+  } catch (error) { next(error); }
 });
 
 // ═══════════════════════════════════════════════════
@@ -727,11 +951,28 @@ router.patch('/users/:id', protect, requireAdmin, async (req, res, next) => {
       }
     }
 
+    const previousPlan = user.plan || 'free';
+    const planChanged = Boolean(value.plan) && value.plan !== previousPlan;
+
     Object.assign(user, value);
     user.updatedBy = req.user._id;
+    if (planChanged) {
+      // Al activar un plan distinto se limpia la solicitud pendiente.
+      user.upgradeRequestedPlan = undefined;
+      user.upgradeRequestedAt = undefined;
+      user.upgradeRequestNote = undefined;
+    }
     await user.save();
 
-    log('info', `Usuario actualizado por admin: ${user.email} → ${Object.keys(value).join(',')}`);
+    // Si el admin cambió el plan, sincronizar las empresas de las que es dueño.
+    if (planChanged) {
+      await Company.updateMany(
+        { owner: user._id, deletedAt: null },
+        { $set: { plan: value.plan, planLimits: limitsForPlan(value.plan) } }
+      );
+    }
+
+    log('info', `Usuario actualizado por admin: ${user.email} → ${Object.keys(value).join(',')}${planChanged ? ` plan=${value.plan}` : ''}`);
     res.json(serializeUser(user));
   } catch (error) { next(error); }
 });

@@ -3,6 +3,7 @@ import {
   BarChart3, ShieldCheck, Zap, CloudOff, CheckCircle2, Moon, Sun, FileCheck2,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
+import AppLink from './AppLink';
 
 const FEATURES = [
   'Facturas, notas de crédito y débito, guías de remisión y retenciones.',
@@ -108,6 +109,11 @@ export default function AuthShell({ children, title, subtitle }) {
           {children}
           <div className="auth-footer">
             ContadorApp · Creado por Roddy Ismael Ozaeta Cedeño · RUC 1314899178001
+            <br />
+            <span className="auth-footer-links">
+              <AppLink to="/inicio">Inicio</AppLink> · <AppLink to="/terminos">Términos</AppLink> ·{' '}
+              <AppLink to="/privacidad">Privacidad</AppLink> · <AppLink to="/cookies">Cookies</AppLink>
+            </span>
             <br />
             Ozaeta&apos;s Electronics · 2027
           </div>

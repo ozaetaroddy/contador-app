@@ -135,7 +135,10 @@ export default function Login() {
       </form>
 
       <div className="mt-20 small muted center">
-        ¿No tienes cuenta? Solicita al administrador del sistema que cree tu usuario.
+        ¿No tienes cuenta? <AppLink to="/registro" className="strong">Crea tu cuenta gratis</AppLink>
+      </div>
+      <div className="mt-8 small muted center">
+        <AppLink to="/inicio" className="strong">Conoce ContadorApp y sus planes</AppLink>
       </div>
     </AuthShell>
   );
