@@ -14,7 +14,7 @@ import {
   InvoiceForm, InvoiceDetail, NotesList, NoteForm, NoteDetail, RemissionGuides,
   RemissionGuideForm, RemissionGuideDetail, Retentions, RetentionForm, RetentionDetail,
   Contacts, ContactDetail, Products, ChartOfAccounts, Journal, Bank, TaxCalendar,
-  FixedAssets, Reports, Certificate, Settings,
+  FixedAssets, Reports, Certificate, Settings, ImportCenter, AdminData,
 } from './routes';
 
 function ScrollToTop() {
@@ -100,6 +100,7 @@ export default function App() {
                   <Route path="/reset-password/:token" element={<ResetPassword />} />
 
                   <Route path="/empresas" element={<RequireAuth><CompanySelect /></RequireAuth>} />
+                  <Route path="/admin/datos" element={<RequireAuth><AdminData /></RequireAuth>} />
 
                   <Route element={<RequireCompany />}>
                     <Route path="/facturas" element={<Invoices type="sale" />} />
@@ -139,6 +140,7 @@ export default function App() {
                     <Route path="/bancos" element={<Bank />} />
                     <Route path="/calendario-tributario" element={<TaxCalendar />} />
                     <Route path="/activos-fijos" element={<FixedAssets />} />
+                    <Route path="/importar" element={<ImportCenter />} />
                     <Route path="/reportes" element={<Reports />} />
                     <Route path="/configuracion" element={<Settings />} />
                     <Route path="/certificado" element={<Certificate />} />

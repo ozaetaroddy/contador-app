@@ -109,6 +109,8 @@ const remissionGuideRoutes = require('./routes/remission-guide.routes');
 const sriRoutes = require('./routes/sri.routes');
 const taxCalendarRoutes = require('./routes/tax-calendar.routes');
 const fixedAssetRoutes = require('./routes/fixed-asset.routes');
+const importRoutes = require('./routes/import.routes');
+const adminDataRoutes = require('./routes/admin-data.routes');
 
 // Servicios y middlewares
 const { startCronJobs, processOverdueInvoices } = require('./services/cron.service');
@@ -205,7 +207,7 @@ app.use(
       'X-Company-Id',
       'X-Request-Id', // 🔧 FIX: permitir propagación
     ],
-    exposedHeaders: ['X-Request-Id'], // el cliente puede leerlo
+    exposedHeaders: ['X-Request-Id', 'X-Backup-Checksum', 'X-Template-Filename', 'Content-Disposition'], // el cliente puede leerlos
     maxAge: 86400, // cachear preflight 24h
   })
 );
@@ -424,6 +426,8 @@ app.use('/api/remission-guides', remissionGuideRoutes);
 app.use('/api/sri', sriRoutes);
 app.use('/api/tax-calendar', taxCalendarRoutes);
 app.use('/api/fixed-assets', fixedAssetRoutes);
+app.use('/api/import', importRoutes);
+app.use('/api/admin/data', adminDataRoutes);
 
 // ─── 10. Admin: trigger manual de cron ───────────────
 // 🔧 FIX 11: endpoint para forzar el proceso de vencidas

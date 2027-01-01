@@ -31,6 +31,8 @@ export const Journal = lazyRoute(() => import('./pages/Journal'));
 export const Bank = lazyRoute(() => import('./pages/Bank'));
 export const TaxCalendar = lazyRoute(() => import('./pages/TaxCalendar'));
 export const FixedAssets = lazyRoute(() => import('./pages/FixedAssets'));
+export const ImportCenter = lazyRoute(() => import('./pages/ImportCenter'));
+export const AdminData = lazyRoute(() => import('./pages/AdminData'), { fullScreen: true });
 export const Reports = lazyRoute(() => import('./pages/Reports'));
 export const Certificate = lazyRoute(() => import('./pages/Certificate'));
 export const Settings = lazyRoute(() => import('./pages/Settings'));
@@ -78,6 +80,8 @@ const ROUTE_MATCHERS = [
   [/^\/bancos$/, Bank],
   [/^\/calendario-tributario$/, TaxCalendar],
   [/^\/activos-fijos$/, FixedAssets],
+  [/^\/importar$/, ImportCenter],
+  [/^\/admin\/datos$/, AdminData],
   [/^\/reportes$/, Reports],
   [/^\/configuracion$/, Settings],
   [/^\/certificado$/, Certificate],

@@ -5,7 +5,7 @@ import {
   LayoutDashboard, FileText, ShoppingCart, FileMinus, FilePlus, Truck, Receipt,
   Users, Package, ListTree, BookOpen, Landmark, BarChart3, ShieldCheck, Settings,
   LogOut, Moon, Sun, Plus, Menu, X, Building2, Bell, User, ChevronRight,
-  CalendarClock,
+  CalendarClock, Upload, DatabaseBackup,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCompany } from '../context/CompanyContext';
@@ -59,6 +59,12 @@ const NAV_GROUPS = [
     ],
   },
   {
+    label: 'Datos',
+    items: [
+      { to: '/importar', label: 'Importar datos', icon: Upload },
+    ],
+  },
+  {
     label: 'Configuración',
     items: [
       { to: '/configuracion', label: 'Empresa y usuarios', icon: Settings },
@@ -66,6 +72,19 @@ const NAV_GROUPS = [
     ],
   },
 ];
+
+function navGroupsFor(user) {
+  if (user?.role !== 'admin') return NAV_GROUPS;
+  return [
+    ...NAV_GROUPS,
+    {
+      label: 'Administración',
+      items: [
+        { to: '/admin/datos', label: 'Datos y respaldo', icon: DatabaseBackup },
+      ],
+    },
+  ];
+}
 
 const PAGE_TITLES = [
   ['/facturas/nueva', 'Nueva factura de venta'],
@@ -85,6 +104,7 @@ const PAGE_TITLES = [
   ['/bancos', 'Bancos y conciliación'],
   ['/calendario-tributario', 'Calendario tributario'],
   ['/activos-fijos', 'Activos fijos'],
+  ['/importar', 'Centro de importación'],
   ['/reportes', 'Reportes'],
   ['/configuracion', 'Configuración'],
   ['/certificado', 'Certificado digital SRI'],
@@ -245,7 +265,7 @@ export default function Layout() {
         )}
 
         <nav ref={navRef} className="sidebar-nav" aria-label="Navegación principal">
-          {NAV_GROUPS.map((group) => (
+          {navGroupsFor(user).map((group) => (
             <div className="nav-group" key={group.label}>
               <div className="nav-group-label">{group.label}</div>
               {group.items.map((item) => {
