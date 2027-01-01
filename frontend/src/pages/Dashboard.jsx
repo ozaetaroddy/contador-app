@@ -13,7 +13,7 @@ import { useCompany } from '../context/CompanyContext';
 import { useToast } from '../context/ToastContext';
 import {
   Alert, Badge, Button, Card, CardBody, CardHeader, EmptyState, PageHeader, ProgressBar,
-  Spinner, StatCard,
+  Skeleton, StatCard,
 } from '../components/ui';
 import {
   money, formatDate, dateInput, invoiceStatus, sriStatus, initials, number as fmtNumber, plural,
@@ -150,7 +150,46 @@ export default function Dashboard() {
     return (
       <>
         <PageHeader title="Resumen general" subtitle="Cargando indicadores de tu empresa…" />
-        <div className="loading-inline"><Spinner /> Preparando el tablero…</div>
+        <div className="stat-grid" aria-hidden="true">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="stat-card skeleton-card">
+              <div className="stat-top">
+                <Skeleton width={i === 0 ? 128 : 92} height={11} />
+                <Skeleton width={34} height={34} radius={11} />
+              </div>
+              <Skeleton width={`${58 + (i % 3) * 8}%`} height={26} radius={9} />
+              <Skeleton width="80%" height={11} style={{ marginTop: 13 }} />
+            </div>
+          ))}
+        </div>
+        <div className="stat-grid" style={{ marginTop: 14 }} aria-hidden="true">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="stat-card skeleton-card">
+              <div className="stat-top">
+                <Skeleton width={104} height={11} />
+                <Skeleton width={34} height={34} radius={11} />
+              </div>
+              <Skeleton width={`${48 + (i % 2) * 10}%`} height={26} radius={9} />
+              <Skeleton width="74%" height={11} style={{ marginTop: 13 }} />
+            </div>
+          ))}
+        </div>
+        <div className="dashboard-grid" aria-hidden="true">
+          <Card>
+            <CardHeader title="Ventas vs. compras" subtitle="Cargando evolución mensual…" />
+            <CardBody><Skeleton height={270} radius={14} /></CardBody>
+          </Card>
+          <Card>
+            <CardHeader title="Cobros y alertas" subtitle="Cargando indicadores…" />
+            <CardBody>
+              <Skeleton height={96} radius={14} />
+              <Skeleton width="68%" height={12} style={{ marginTop: 18 }} />
+              <Skeleton height={12} style={{ marginTop: 12 }} />
+              <Skeleton width="86%" height={12} style={{ marginTop: 10 }} />
+              <Skeleton width="62%" height={12} style={{ marginTop: 10 }} />
+            </CardBody>
+          </Card>
+        </div>
       </>
     );
   }

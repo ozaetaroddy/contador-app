@@ -26,8 +26,9 @@ export function ToastProvider({ children }) {
     (type, message) => {
       if (!message) return;
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
-      const timer = setTimeout(() => dismiss(id), type === 'error' ? 7000 : 4500);
+      const duration = type === 'error' ? 7000 : 4500;
+      setToasts((prev) => [...prev.slice(-3), { id, type, message, duration }]);
+      const timer = setTimeout(() => dismiss(id), duration);
       timers.current.set(id, timer);
     },
     [dismiss]
@@ -55,12 +56,16 @@ export function ToastProvider({ children }) {
               key={t.id}
               className={`toast ${t.type}${t.leaving ? ' is-leaving' : ''}`}
               role={t.type === 'error' ? 'alert' : 'status'}
+              style={{ '--toast-duration': `${t.duration || 4500}ms` }}
             >
-              <Icon size={18} className="toast-icon" />
+              <span className="toast-icon-wrap" aria-hidden="true">
+                <Icon size={16} className="toast-icon" />
+              </span>
               <div className="toast-content">{t.message}</div>
               <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="Cerrar notificación">
                 <X size={15} />
               </button>
+              <span className="toast-progress" aria-hidden="true" />
             </div>
           );
         })}

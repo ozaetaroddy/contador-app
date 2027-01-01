@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
@@ -124,6 +124,7 @@ export default function Layout() {
   const [unread, setUnread] = useState(0);
   const [notifLoading, setNotifLoading] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [navPill, setNavPill] = useState({ ready: false, left: 0, top: 0, width: 0, height: 0 });
   const notifRef = useRef(null);
   const navRef = useRef(null);
 
@@ -133,6 +134,55 @@ export default function Layout() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  // Pastilla activa deslizante del menú lateral, con transición tipo iOS.
+  const syncNavPill = useCallback(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const active = nav.querySelector('.nav-item.active');
+    if (!active) {
+      setNavPill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+    const navRect = nav.getBoundingClientRect();
+    const rect = active.getBoundingClientRect();
+    const next = {
+      ready: true,
+      left: rect.left - navRect.left - nav.clientLeft + nav.scrollLeft,
+      top: rect.top - navRect.top - nav.clientTop + nav.scrollTop,
+      width: rect.width,
+      height: rect.height,
+    };
+    setNavPill((prev) => (
+      prev.ready &&
+      Math.abs(prev.left - next.left) < 0.5 &&
+      Math.abs(prev.top - next.top) < 0.5 &&
+      Math.abs(prev.width - next.width) < 0.5 &&
+      Math.abs(prev.height - next.height) < 0.5
+        ? prev
+        : next
+    ));
+  }, []);
+
+  useLayoutEffect(() => {
+    syncNavPill();
+  }, [location.pathname, sidebarOpen, user?.role, syncNavPill]);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return undefined;
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => syncNavPill())
+      : null;
+    observer?.observe(nav);
+    window.addEventListener('resize', syncNavPill);
+    const raf = requestAnimationFrame(syncNavPill);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', syncNavPill);
+      cancelAnimationFrame(raf);
+    };
+  }, [syncNavPill]);
 
   useEffect(() => {
     setSidebarOpen(false);
@@ -265,6 +315,15 @@ export default function Layout() {
         )}
 
         <nav ref={navRef} className="sidebar-nav" aria-label="Navegación principal">
+          <span
+            className={`nav-active-pill${navPill.ready ? ' is-ready' : ''}`}
+            style={{
+              width: navPill.width,
+              height: navPill.height,
+              transform: `translate3d(${navPill.left}px, ${navPill.top}px, 0)`,
+            }}
+            aria-hidden="true"
+          />
           {navGroupsFor(user).map((group) => (
             <div className="nav-group" key={group.label}>
               <div className="nav-group-label">{group.label}</div>
@@ -344,7 +403,14 @@ export default function Layout() {
                 title="Notificaciones"
                 style={{ position: 'relative' }}
               >
-                <Bell size={17} />
+                <span
+                  key={unread > 0 ? 'unread' : 'read'}
+                  className={unread > 0 ? 'bell-ring' : undefined}
+                  style={{ display: 'inline-flex' }}
+                  aria-hidden="true"
+                >
+                  <Bell size={17} />
+                </span>
                 {unread > 0 && (
                   <span
                     style={{
@@ -419,11 +485,17 @@ export default function Layout() {
               )}
             </div>
 
-            <IconButton
-              icon={theme === 'dark' ? Sun : Moon}
-              label={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
               onClick={toggleTheme}
-            />
+              aria-label={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+              title={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+            >
+              <span key={theme} className="theme-icon-swap" aria-hidden="true">
+                {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+              </span>
+            </button>
 
             <button
               type="button"

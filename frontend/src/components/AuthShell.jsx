@@ -25,7 +25,9 @@ export default function AuthShell({ children, title, subtitle }) {
         aria-label={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
         title={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
       >
-        {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+        <span key={theme} className="theme-icon-swap" aria-hidden="true">
+          {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+        </span>
       </button>
 
       <section className="auth-hero">

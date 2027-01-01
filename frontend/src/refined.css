@@ -3554,3 +3554,585 @@ input[type="radio"] {
     animation: none !important;
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Pulido iOS 2027 · física de resortes, feedback táctil, hojas móviles,
+   indicadores deslizantes y esqueletos de carga
+   ══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-ios-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Números tabulares para que las cifras no bailen al actualizarse */
+.stat-value,
+.table td,
+.table th,
+.page-btn,
+.pagination,
+.badge,
+.summary-row strong,
+.kv-row .value,
+.toast-content,
+.import-chip,
+.admin-count-chip,
+.info-item > strong,
+input[type="number"],
+input[type="date"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollbar más discreta y elegante */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-tertiary) 38%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+  background-clip: content-box;
+}
+
+/* Feedback táctil limpio (sin resaltado azul del navegador) */
+.btn,
+.nav-item,
+.tab,
+.page-btn,
+.notif-item,
+.sidebar-company,
+.company-card,
+.stat-card,
+.import-entity-card,
+.toast-close,
+.auth-theme-toggle,
+.back-link,
+.kv-row,
+.icon-action,
+[role="button"],
+[role="switch"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn > svg:not(.spin-icon) {
+  transition: transform 0.24s var(--ease-spring);
+}
+.btn:hover:not(:disabled) > svg:not(.spin-icon) {
+  transform: scale(1.08);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.955);
+  transition-duration: 80ms;
+}
+.btn-icon:active:not(:disabled),
+.btn.btn-icon:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.btn-primary:active:not(:disabled),
+.btn-secondary:active:not(:disabled) {
+  transform: translateY(0) scale(0.955);
+}
+
+.nav-item:active,
+.tab:active,
+.sidebar-company:active,
+.notif-item:active,
+.kv-row:active,
+.back-link:active {
+  transform: scale(0.975);
+}
+.page-btn {
+  transition: transform 0.2s var(--ease-spring), background-color 0.18s ease,
+    color 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.page-btn:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.company-card:active,
+.stat-card[role="button"]:active,
+.import-entity-card:active {
+  transform: scale(0.985);
+  transition-duration: 90ms;
+}
+.stat-icon {
+  transition: transform 0.32s var(--ease-spring), background-color 0.24s ease,
+    color 0.24s ease;
+}
+.stat-card:hover .stat-icon {
+  transform: scale(1.07) rotate(-3deg);
+}
+
+/* Anillo de foco uniforme y suave */
+.btn:focus-visible,
+.nav-item:focus-visible,
+.tab:focus-visible,
+.page-btn:focus-visible,
+.back-link:focus-visible,
+.sidebar-company:focus-visible,
+.company-card:focus-visible,
+.notif-item:focus-visible,
+.toast-close:focus-visible,
+.auth-theme-toggle:focus-visible,
+.import-entity-card:focus-visible,
+[role="button"]:focus-visible,
+[role="switch"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft-strong), 0 0 0 1px var(--accent);
+}
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  outline: none;
+}
+.input-affix > svg {
+  transition: color 0.2s ease, transform 0.24s var(--ease-spring);
+}
+.input-affix:focus-within > svg {
+  color: var(--accent);
+  transform: scale(1.06);
+}
+
+/* Intercambio de icono de tema con giro de resorte */
+.theme-icon-swap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: themeIconIn 0.55s var(--ease-spring) both;
+  transform-origin: center;
+}
+@keyframes themeIconIn {
+  0% { opacity: 0; transform: rotate(-90deg) scale(0.35); }
+  60% { opacity: 1; }
+  100% { opacity: 1; transform: rotate(0deg) scale(1); }
+}
+
+/* Campana con un leve balanceo cuando hay notificaciones sin leer */
+.bell-ring {
+  animation: bellRing 0.9s ease 0.12s both;
+  transform-origin: 50% 2px;
+}
+@keyframes bellRing {
+  0%, 100% { transform: rotate(0deg); }
+  12% { transform: rotate(14deg); }
+  26% { transform: rotate(-11deg); }
+  40% { transform: rotate(7deg); }
+  54% { transform: rotate(-5deg); }
+  68% { transform: rotate(3deg); }
+  82% { transform: rotate(-1.5deg); }
+}
+
+/* ─── Entrada escalonada y profesional de superficies ─────────────────── */
+@keyframes iosRise {
+  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.992); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes iosPopIn {
+  0% { opacity: 0; transform: scale(0.72); }
+  62% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.stat-grid > .stat-card,
+.company-grid > .company-card,
+.dashboard-grid > .card {
+  animation: iosRise 0.55s var(--ease-ios-out) backwards;
+}
+.stat-grid > :nth-child(1),
+.company-grid > :nth-child(1),
+.dashboard-grid > :nth-child(1) { animation-delay: 0.02s; }
+.stat-grid > :nth-child(2),
+.company-grid > :nth-child(2),
+.dashboard-grid > :nth-child(2) { animation-delay: 0.065s; }
+.stat-grid > :nth-child(3),
+.company-grid > :nth-child(3),
+.dashboard-grid > :nth-child(3) { animation-delay: 0.11s; }
+.stat-grid > :nth-child(4),
+.company-grid > :nth-child(4),
+.dashboard-grid > :nth-child(4) { animation-delay: 0.155s; }
+.stat-grid > :nth-child(5),
+.company-grid > :nth-child(5) { animation-delay: 0.2s; }
+.stat-grid > :nth-child(6) { animation-delay: 0.245s; }
+.stat-grid > :nth-child(7) { animation-delay: 0.29s; }
+.stat-grid > :nth-child(8) { animation-delay: 0.335s; }
+
+.import-entity-grid > .import-entity-card {
+  animation-fill-mode: backwards;
+}
+.import-entity-grid > :nth-child(1) { animation-delay: 0.02s; }
+.import-entity-grid > :nth-child(2) { animation-delay: 0.06s; }
+.import-entity-grid > :nth-child(3) { animation-delay: 0.1s; }
+.import-entity-grid > :nth-child(4) { animation-delay: 0.14s; }
+.import-entity-grid > :nth-child(5) { animation-delay: 0.18s; }
+.import-entity-grid > :nth-child(6) { animation-delay: 0.22s; }
+.import-entity-grid > :nth-child(7) { animation-delay: 0.26s; }
+
+/* Las tarjetas animadas deben liberar transform para conservar el hover */
+.admin-stat-grid .stat-card {
+  animation-fill-mode: backwards;
+}
+
+.empty-state-icon {
+  animation: iosPopIn 0.55s var(--ease-spring) backwards;
+}
+.alert {
+  animation: iosRise 0.35s var(--ease-ios-out) backwards;
+}
+
+/* ─── Barra lateral: pastilla activa deslizante ─────────────────────────── */
+.sidebar-nav {
+  position: relative;
+}
+.sidebar-nav .nav-item {
+  position: relative;
+  z-index: 1;
+  transition: background-color 0.2s var(--ease-standard), color 0.2s ease,
+    transform 0.2s var(--ease-spring);
+}
+.sidebar-nav .nav-item:hover {
+  transform: none;
+}
+.sidebar-nav .nav-item::before {
+  display: none;
+}
+.sidebar-nav .nav-item.active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.sidebar-nav .nav-group-label {
+  position: relative;
+  z-index: 1;
+}
+.nav-active-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
+  box-shadow: 0 6px 16px -12px color-mix(in srgb, var(--accent) 80%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  opacity: 0;
+}
+.nav-active-pill::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 3px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  opacity: 0.9;
+  transform: translateY(-50%) scaleY(0.55);
+  transition: transform 0.34s var(--ease-spring);
+}
+.nav-active-pill.is-ready {
+  opacity: 1;
+  transition: transform 0.46s var(--ease-ios), width 0.34s var(--ease-ios),
+    height 0.34s var(--ease-ios);
+}
+.nav-active-pill.is-ready::before {
+  transform: translateY(-50%) scaleY(1);
+}
+
+/* ─── Pestañas: indicador deslizante estilo iOS ─────────────────────────── */
+.tabs.has-indicator {
+  position: relative;
+  overflow-y: hidden;
+}
+.tab-indicator {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 9px;
+  background: var(--glass-bg-strong);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06),
+    0 4px 12px -6px rgba(15, 23, 42, 0.18), var(--glass-highlight);
+  opacity: 0;
+}
+.tab-indicator.is-ready {
+  opacity: 1;
+  transition: transform 0.44s var(--ease-ios), width 0.3s var(--ease-ios),
+    height 0.3s var(--ease-ios), opacity 0.2s ease;
+}
+.tabs.has-indicator .tab {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  box-shadow: none;
+  will-change: auto;
+}
+.tabs.has-indicator .tab.active {
+  background: transparent;
+  box-shadow: none;
+}
+.tabs.has-indicator .tab:active {
+  transform: scale(0.96);
+}
+
+/* ─── Esqueletos de carga (shimmer) ─────────────────────────────────────── */
+.skeleton {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-tertiary) 14%, transparent);
+  border-radius: 8px;
+  max-width: 100%;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  animation: skeletonSweep 1.5s ease-in-out infinite;
+}
+[data-theme="dark"] .skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.07) 50%,
+    transparent 100%
+  );
+}
+@keyframes skeletonSweep {
+  to { transform: translateX(100%); }
+}
+.stat-card.skeleton-card {
+  pointer-events: none;
+}
+.stat-card.skeleton-card::after {
+  display: none;
+}
+.stat-card.skeleton-card:hover {
+  transform: none;
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+}
+
+/* ─── Barra de progreso con crecimiento suave ──────────────────────────── */
+.progress-fill {
+  transition: width 0.55s var(--ease-ios-out);
+  animation: progressGrow 0.9s var(--ease-ios-out) backwards;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  will-change: width;
+}
+@keyframes progressGrow {
+  from { width: 0; }
+}
+
+/* ─── Modales: entrada con resorte y hoja inferior en móvil ─────────────── */
+.modal-backdrop {
+  animation: modalBackdropIn 0.24s ease both;
+}
+.modal-backdrop.is-closing {
+  animation: modalBackdropOut 0.2s ease both;
+}
+.modal {
+  animation: iosModalIn 0.42s cubic-bezier(0.22, 1.18, 0.36, 1) both;
+}
+.modal.is-closing {
+  animation: iosModalOut 0.2s var(--ease-ios) both;
+  pointer-events: none;
+}
+@keyframes iosModalIn {
+  from { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.955); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes iosModalOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.975); }
+}
+@keyframes iosSheetIn {
+  from { opacity: 0.4; transform: translate3d(0, 100%, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes iosSheetOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(0, 100%, 0); }
+}
+
+/* ─── Toasts: icono en cápsula + barra de tiempo ────────────────────────── */
+.toast {
+  position: relative;
+  overflow: hidden;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 12px 13px 13px;
+  border-radius: 18px;
+  animation: iosToastIn 0.42s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+@keyframes iosToastIn {
+  from { opacity: 0; transform: translate3d(0, -14px, 0) scale(0.94); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.toast-icon-wrap {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.toast.success .toast-icon-wrap { background: var(--success-soft); color: var(--success); }
+.toast.error .toast-icon-wrap { background: var(--danger-soft); color: var(--danger); }
+.toast.info .toast-icon-wrap { background: var(--accent-soft); color: var(--accent); }
+.toast-icon { margin-top: 0; }
+.toast-content {
+  padding-top: 1px;
+  font-weight: 500;
+}
+.toast-close {
+  align-self: center;
+  padding: 4px;
+  border-radius: 50%;
+  transition: background 0.18s ease, color 0.18s ease,
+    transform 0.18s var(--ease-spring);
+}
+.toast-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.toast-close:active {
+  transform: scale(0.86);
+}
+.toast-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0.5;
+  transform-origin: left center;
+  animation: toastProgress linear forwards;
+  animation-duration: var(--toast-duration, 4500ms);
+}
+.toast.success .toast-progress { background: var(--success); }
+.toast.error .toast-progress { background: var(--danger); }
+.toast.info .toast-progress { background: var(--accent); }
+.toast.is-leaving .toast-progress {
+  animation-play-state: paused;
+}
+@keyframes toastProgress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* ─── Hoja inferior en móvil (estilo iOS) ──────────────────────────────── */
+@media (max-width: 640px) {
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal {
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    border-radius: 26px 26px 0 0;
+    border-bottom: 0;
+    max-height: min(92dvh, 92vh);
+    overflow-y: auto;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    animation: iosSheetIn 0.44s var(--ease-ios) both;
+  }
+  .modal.is-closing {
+    animation: iosSheetOut 0.24s var(--ease-ios) both;
+  }
+  .modal::before {
+    content: "";
+    position: absolute;
+    top: 9px;
+    left: 50%;
+    width: 38px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--border-strong);
+    opacity: 0.75;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .modal-header {
+    padding-top: 24px;
+  }
+  .modal-footer {
+    padding-bottom: 18px;
+  }
+  .toast-stack {
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom, 12px));
+    left: 12px;
+    right: 12px;
+  }
+  .toast {
+    animation: iosToastInMobile 0.42s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+  }
+  @keyframes iosToastInMobile {
+    from { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.95); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after,
+  .empty-state-icon,
+  .alert,
+  .progress-fill,
+  .theme-icon-swap,
+  .bell-ring,
+  .toast-icon-wrap,
+  .stat-grid > .stat-card,
+  .company-grid > .company-card,
+  .dashboard-grid > .card,
+  .import-entity-grid > .import-entity-card,
+  .modal,
+  .modal-backdrop,
+  .toast {
+    animation: none !important;
+  }
+  .toast-progress {
+    display: none;
+  }
+  .nav-active-pill,
+  .nav-active-pill::before,
+  .tab-indicator,
+  .tabs.has-indicator .tab,
+  .btn > svg,
+  .input-affix > svg,
+  .toast-close,
+  .progress-fill,
+  .stat-icon {
+    transition: none !important;
+  }
+  .btn:hover:not(:disabled) > svg:not(.spin-icon),
+  .btn:active:not(:disabled),
+  .btn-icon:active:not(:disabled),
+  .page-btn:active:not(:disabled),
+  .nav-item:active,
+  .tab:active,
+  .company-card:active,
+  .import-entity-card:active,
+  .stat-card:hover .stat-icon {
+    transform: none !important;
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -269,6 +269,7 @@ export function DraftNotice({ restored, savedAt, onDiscard, label = 'Borrador re
 export function Tabs({ tabs, value, onChange }) {
   const listRef = useRef(null);
   const [edges, setEdges] = useState({ left: false, right: false });
+  const [indicator, setIndicator] = useState({ ready: false, left: 0, top: 0, width: 0, height: 0 });
 
   const updateEdges = useCallback(() => {
     const el = listRef.current;
@@ -281,6 +282,36 @@ export function Tabs({ tabs, value, onChange }) {
     setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
   }, []);
 
+  // Indicador deslizante estilo iOS: una única pastilla que se desplaza con
+  // física suave hasta la pestaña activa en lugar de encenderse de golpe.
+  const syncIndicator = useCallback(() => {
+    const el = listRef.current;
+    const active = el?.querySelector('.tab.active');
+    if (!el || !active) return;
+    const listRect = el.getBoundingClientRect();
+    const tabRect = active.getBoundingClientRect();
+    const next = {
+      ready: true,
+      left: tabRect.left - listRect.left - el.clientLeft + el.scrollLeft,
+      top: tabRect.top - listRect.top - el.clientTop + el.scrollTop,
+      width: tabRect.width,
+      height: tabRect.height,
+    };
+    setIndicator((prev) => (
+      prev.ready &&
+      Math.abs(prev.left - next.left) < 0.5 &&
+      Math.abs(prev.top - next.top) < 0.5 &&
+      Math.abs(prev.width - next.width) < 0.5 &&
+      Math.abs(prev.height - next.height) < 0.5
+        ? prev
+        : next
+    ));
+  }, []);
+
+  useLayoutEffect(() => {
+    syncIndicator();
+  }, [value, tabs, syncIndicator]);
+
   useEffect(() => {
     const el = listRef.current;
     if (!el) return undefined;
@@ -288,7 +319,10 @@ export function Tabs({ tabs, value, onChange }) {
     el.addEventListener('scroll', updateEdges, { passive: true });
     let observer;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(updateEdges);
+      observer = new ResizeObserver(() => {
+        updateEdges();
+        syncIndicator();
+      });
       observer.observe(el);
     }
     window.addEventListener('resize', updateEdges);
@@ -297,7 +331,7 @@ export function Tabs({ tabs, value, onChange }) {
       observer?.disconnect();
       window.removeEventListener('resize', updateEdges);
     };
-  }, [updateEdges, tabs]);
+  }, [updateEdges, tabs, syncIndicator]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -320,7 +354,16 @@ export function Tabs({ tabs, value, onChange }) {
         : '';
 
   return (
-    <div ref={listRef} className={cn('tabs', overflowClass)} role="tablist">
+    <div ref={listRef} className={cn('tabs has-indicator', overflowClass)} role="tablist">
+      <span
+        className={cn('tab-indicator', indicator.ready && 'is-ready')}
+        style={{
+          width: indicator.width,
+          height: indicator.height,
+          transform: `translate3d(${indicator.left}px, ${indicator.top}px, 0)`,
+        }}
+        aria-hidden="true"
+      />
       {tabs.map((tab) => {
         const Icon = tab.icon;
         return (
@@ -479,7 +522,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
       return undefined;
     }
     if (!rendered) return undefined;
-    closeTimer.current = setTimeout(() => setRendered(false), 190);
+    closeTimer.current = setTimeout(() => setRendered(false), 260);
     return () => clearTimeout(closeTimer.current);
   }, [open, rendered]);
 
@@ -607,9 +650,22 @@ export function ProgressBar({ value = 0, tone = 'blue' }) {
   const pct = Math.min(100, Math.max(0, Number(value) || 0));
   const colors = { blue: 'var(--accent)', green: 'var(--success)', orange: 'var(--warning)', red: 'var(--danger)' };
   return (
-    <div style={{ height: 6, borderRadius: 999, background: 'var(--bg-subtle)', overflow: 'hidden' }}>
-      <div style={{ width: `${pct}%`, height: '100%', background: colors[tone] || colors.blue, borderRadius: 999, transition: 'width .3s ease' }} />
+    <div className="progress-track" style={{ height: 6, borderRadius: 999, background: 'var(--bg-subtle)', overflow: 'hidden' }}>
+      <div
+        className="progress-fill"
+        style={{ width: `${pct}%`, height: '100%', background: colors[tone] || colors.blue, borderRadius: 999 }}
+      />
     </div>
+  );
+}
+
+export function Skeleton({ width, height = 14, radius = 8, className, style }) {
+  return (
+    <span
+      className={cn('skeleton', className)}
+      style={{ width, height, borderRadius: radius, ...style }}
+      aria-hidden="true"
+    />
   );
 }
 
