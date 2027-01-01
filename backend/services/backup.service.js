@@ -39,6 +39,9 @@ const USER_SAFE_FIELDS =
   'name email role plan planLimits active preferences.timezone preferences.language preferences.currency activeCompanyId createdAt updatedAt';
 
 function checksumBackup(backup) {
+  // El checksum cubre solo los datos que se van a eliminar. Los usuarios se
+  // conservan y sus campos de actividad (updatedAt/lastLoginAt) cambian con
+  // cada inicio de sesión; incluirlos invalidaría el respaldo innecesariamente.
   const stable = {
     format: backup.format,
     version: backup.version,
@@ -46,7 +49,6 @@ function checksumBackup(backup) {
     companyIds: backup.companyIds,
     companies: backup.companies,
     orphans: backup.orphans,
-    users: backup.users,
   };
   return crypto.createHash('sha256').update(JSON.stringify(stable)).digest('hex');
 }
