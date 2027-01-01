@@ -27,7 +27,7 @@ import {
 } from '../lib/format';
 import { PASSWORD_HINT, validatePassword } from '../lib/password';
 import {
-  PLAN_BY_ID, PLAN_CATALOG, PRICE_NOTE, formatLimit, formatPrice, planName,
+  NO_PLAN_LIMITS, PLAN_BY_ID, PLAN_CATALOG, PRICE_NOTE, formatLimit, formatPrice, planName,
 } from '../lib/plans';
 
 /* ═══════════════════════════ PERFIL ═══════════════════════════ */
@@ -1498,8 +1498,8 @@ function PlanTab() {
   const [requesting, setRequesting] = useState(false);
   const [requestError, setRequestError] = useState('');
 
-  const currentPlan = info?.plan || user?.plan || 'free';
-  const catalog = PLAN_BY_ID[currentPlan] || PLAN_CATALOG[0];
+  const currentPlan = info?.plan || user?.plan || null;
+  const catalog = (currentPlan && PLAN_BY_ID[currentPlan]) || null;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1520,13 +1520,13 @@ function PlanTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
-  const limits = info?.limits || user?.planLimits || catalog.limits;
+  const limits = info?.limits || user?.planLimits || NO_PLAN_LIMITS;
   const usage = info?.usage || {};
   const activeUsage = usage.activeCompany;
-  const availableUpgrades = PLAN_CATALOG.filter((p) => p.id !== 'free' && p.id !== currentPlan);
+  const availableUpgrades = PLAN_CATALOG.filter((p) => p.id !== currentPlan);
 
   useEffect(() => {
-    if (targetPlan && (targetPlan === currentPlan || targetPlan === 'free')) {
+    if (targetPlan && targetPlan === currentPlan) {
       setTargetPlan('');
     }
   }, [currentPlan, targetPlan]);
@@ -1557,8 +1557,14 @@ function PlanTab() {
   return (
     <>
       <Alert tone="info" style={{ marginBottom: 14 }}>
-        El plan se aplica a tu cuenta de contador: define cuántas empresas administras y los límites de cada una (usuarios, productos y facturas de venta al mes). La activación de los planes de pago es manual; no se realizan cobros automáticos.
+        El plan se aplica a tu cuenta de contador: define cuántas empresas administras y los límites de cada una (usuarios, productos y facturas de venta al mes). Todos los planes son de pago y la activación es manual; no se realizan cobros automáticos.
       </Alert>
+
+      {info && !info.planActive && (
+        <Alert tone="warning" title="Cuenta pendiente de activación" style={{ marginBottom: 14 }}>
+          Tu cuenta no tiene un plan activo. Mientras no lo actives no podrás crear empresas ni registrar productos o facturas de venta. Solicita un plan Pro o Business y un administrador coordinará el pago.
+        </Alert>
+      )}
 
       {user?.upgradeRequestedPlan && (
         <Alert tone="info" title={`Solicitud pendiente: plan ${planName(user.upgradeRequestedPlan)}`} style={{ marginBottom: 14 }}>
@@ -1571,12 +1577,16 @@ function PlanTab() {
       <Card style={{ marginBottom: 16 }}>
         <div className="card-header bordered">
           <div>
-            <h2 className="card-title">Plan actual: {catalog.name}</h2>
-            <p className="card-subtitle">{catalog.tagline}</p>
+            <h2 className="card-title">Plan actual: {catalog ? catalog.name : 'Sin plan activo'}</h2>
+            <p className="card-subtitle">
+              {catalog
+                ? catalog.tagline
+                : 'Tu cuenta está pendiente de activación. Elige un plan Pro o Business para comenzar a operar.'}
+            </p>
           </div>
           <div className="row gap-8">
             <Badge tone={currentPlan === 'business' ? 'purple' : currentPlan === 'pro' ? 'info' : 'neutral'}>
-              <CreditCard size={12} /> {formatPrice(catalog.price)}{catalog.price === 0 ? '' : ' USD / mes'}
+              <CreditCard size={12} /> {catalog ? `${formatPrice(catalog.price)} USD / mes` : 'Sin plan'}
             </Badge>
             <Button
               variant="secondary"
@@ -1638,7 +1648,7 @@ function PlanTab() {
               <Field
                 label="Plan que deseas"
                 required
-                hint={`Plan actual: ${catalog.name}. ${PRICE_NOTE}`}
+                hint={`Plan actual: ${catalog ? catalog.name : 'sin plan activo'}. ${PRICE_NOTE}`}
               >
                 <Select value={targetPlan} onChange={(e) => setTargetPlan(e.target.value)}>
                   <option value="">Selecciona un plan…</option>
@@ -1741,7 +1751,7 @@ function PlanTab() {
                 <td className="strong" style={{ fontWeight: 550 }}>Precio de lanzamiento</td>
                 {PLAN_CATALOG.map((p) => (
                   <td key={p.id} style={{ textAlign: 'center' }}>
-                    {formatPrice(p.price)}{p.price === 0 ? '' : ' USD / mes'}
+                    {formatPrice(p.price)} USD / mes
                   </td>
                 ))}
               </tr>
@@ -1757,7 +1767,7 @@ function PlanTab() {
 function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
   const toast = useToast();
   const editing = Boolean(editingUser?._id);
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'accountant', plan: 'free', phone: '', mobile: '', active: true });
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'accountant', plan: 'pro', phone: '', mobile: '', active: true });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -1770,13 +1780,13 @@ function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
         email: editingUser.email || '',
         password: '',
         role: editingUser.role || 'accountant',
-        plan: editingUser.plan || 'free',
+        plan: editingUser.plan || '',
         phone: editingUser.phone || '',
         mobile: editingUser.mobile || '',
         active: editingUser.active !== false,
       });
     } else {
-      setForm({ name: '', email: '', password: '', role: 'accountant', plan: 'free', phone: '', mobile: '', active: true });
+      setForm({ name: '', email: '', password: '', role: 'accountant', plan: 'pro', phone: '', mobile: '', active: true });
     }
   }, [open, editing, editingUser]);
 
@@ -1810,14 +1820,16 @@ function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
         const payload = {
           name: form.name.trim(),
           role: form.role,
-          plan: form.plan,
+          plan: form.plan || null,
           phone: form.phone.trim(),
           mobile: form.mobile.trim(),
           active: Boolean(form.active),
         };
         await api.patch(`/auth/users/${editingUser._id}`, payload);
-        toast.success(form.plan !== (editingUser.plan || 'free')
-          ? `Usuario actualizado. Plan activado: ${planName(form.plan)}.`
+        toast.success((form.plan || null) !== (editingUser.plan || null)
+          ? (form.plan
+            ? `Usuario actualizado. Plan activado: ${planName(form.plan)}.`
+            : 'Usuario actualizado. Cuenta marcada como pendiente de activación.')
           : 'Usuario actualizado correctamente.');
       } else {
         const payload = {
@@ -1902,9 +1914,10 @@ function UserFormModal({ open, onClose, editingUser, currentUserId, onSaved }) {
               hint="Define empresas administradas, usuarios por empresa, productos y facturas de venta al mes. Al cambiarlo se sincronizan las empresas del usuario y se limpia cualquier solicitud pendiente."
             >
               <Select value={form.plan} onChange={(e) => set('plan', e.target.value)}>
+                <option value="">Sin plan (pendiente de activación)</option>
                 {PLAN_CATALOG.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}{p.price === 0 ? ' (sin costo)' : ` — ${formatPrice(p.price)} USD / mes`}
+                    {p.name} — {formatPrice(p.price)} USD / mes
                   </option>
                 ))}
               </Select>
@@ -2006,7 +2019,7 @@ function UsersTab() {
 
       {pendingUpgrades.length > 0 && (
         <Alert tone="warning" style={{ marginBottom: 14 }} icon={AlertTriangle}>
-          Hay {plural(pendingUpgrades.length, 'solicitud pendiente', 'solicitudes pendientes')} de mejora de plan:{' '}
+          Hay {plural(pendingUpgrades.length, 'solicitud pendiente', 'solicitudes pendientes')} de activación o cambio de plan:{' '}
           {pendingUpgrades.map((u) => `${u.name || u.email} → ${planName(u.upgradeRequestedPlan)}`).join('; ')}.
           Abre «Editar usuario» para activar el plan solicitado. Recuerda coordinar el pago con el cliente.
         </Alert>
@@ -2113,7 +2126,7 @@ function UsersTab() {
                           </Badge>
                           {u.upgradeRequestedPlan && (
                             <Badge tone="warning" style={{ cursor: 'help' }}>
-                              <span title={u.upgradeRequestNote || 'Solicitud de mejora de plan'}>
+                              <span title={u.upgradeRequestNote || 'Solicitud de plan'}>
                                 Solicitó {planName(u.upgradeRequestedPlan)}
                               </span>
                             </Badge>

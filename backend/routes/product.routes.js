@@ -417,6 +417,12 @@ router.post(
       }
 
       const productLimit = req.company.planLimits?.products ?? limitsForPlan(req.company.plan).products;
+      if (productLimit === 0) {
+        return res.status(403).json({
+          message: 'El plan de esta empresa no está activo. Activa un plan Pro o Business para registrar productos.',
+          code: 'PLAN_REQUIRED',
+        });
+      }
       if (!isUnlimited(productLimit)) {
         const productCount = await Product.countDocuments({
           company: req.company._id,

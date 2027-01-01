@@ -22,8 +22,7 @@ describe('Miembros de empresa', () => {
     const created = await createTestCompany();
     owner = created.user;
     company = created.company;
-    // El plan gratuito permite 1 solo usuario por empresa; este test valida
-    // altas de miembros con un plan que habilita varios usuarios.
+    // Plan Pro con cupo de 3 usuarios por empresa para validar altas de miembros.
     await Company.updateOne(
       { _id: company._id },
       { $set: { plan: 'pro', planLimits: { invoicesPerMonth: 500, companies: 3, users: 3, products: 1000 } } }

@@ -13,7 +13,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import api from '../api/client';
 import { companyRoleLabel, formatDateTime, pickContactName } from '../lib/format';
-import { IconButton, Spinner } from './ui';
+import { Alert, Button, IconButton, Spinner } from './ui';
 import { CompanyLogo, UserAvatar } from './Media';
 import { useSessionTransition } from './SessionTransition';
 import { useAppNavigate } from '../hooks/useAppNavigate';
@@ -423,6 +423,24 @@ export default function Layout() {
 
         <main className="content">
           <div className="page-transition" key={location.pathname}>
+            {user && !user.plan && location.pathname !== '/configuracion' && (
+              <Alert
+                tone="warning"
+                title="Tu cuenta no tiene un plan activo"
+                style={{ marginBottom: 16 }}
+                action={(
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => navigate('/configuracion?tab=plan')}
+                  >
+                    Solicitar plan
+                  </Button>
+                )}
+              >
+                Todos los planes son de pago. Activa un plan Pro o Business para crear empresas y registrar productos o facturas de venta.
+              </Alert>
+            )}
             <Outlet />
           </div>
         </main>

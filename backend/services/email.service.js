@@ -586,11 +586,17 @@ async function sendWelcomeEmail(user, tempPassword = null) {
     </p>
   ` : '';
 
+  const pendingPlan = !user.plan && user.upgradeRequestedPlan;
+  const pendingPlanLabel = pendingPlan === 'business' ? 'Business' : 'Pro';
+  const nextStepHtml = pendingPlan
+    ? `<p>Tu solicitud para el plan <strong>${pendingPlanLabel}</strong> quedó registrada. Un administrador se comunicará contigo para coordinar el pago y activar tu cuenta. Todos los planes de ${escapeHtml(CONFIG.appName)} son de pago y la activación es manual.</p>`
+    : '<p>Ya puedes iniciar sesión y comenzar a gestionar tu contabilidad.</p>';
+
   const bodyHtml = `
     <p>Hola <strong>${userName}</strong>,</p>
     <p>Tu cuenta en <strong>${escapeHtml(CONFIG.appName)}</strong> ha sido creada correctamente.</p>
     ${passwordBlock}
-    <p>Ya puedes iniciar sesión y comenzar a gestionar tu contabilidad.</p>
+    ${nextStepHtml}
   `;
 
   const html = wrapLayout({
@@ -603,6 +609,9 @@ async function sendWelcomeEmail(user, tempPassword = null) {
     '',
     `Tu cuenta en ${CONFIG.appName} ha sido creada.`,
     tempPassword ? `Email: ${user.email}\nContraseña temporal: ${tempPassword}\n\nPor seguridad, cambia tu contraseña en el primer inicio de sesión.` : '',
+    pendingPlan
+      ? `Solicitud registrada para el plan ${pendingPlanLabel}. Un administrador se comunicará contigo para coordinar el pago y activar tu cuenta. Todos los planes son de pago y la activación es manual.`
+      : 'Ya puedes iniciar sesión y comenzar a gestionar tu contabilidad.',
     '',
     `Generado por ${CONFIG.appName} · Creado por ${CONFIG.appDeveloper} · RUC: ${CONFIG.appDeveloperRUC} · ${CONFIG.appCompany} · ${CONFIG.appYear}`,
   ].filter(Boolean).join('\n');
@@ -676,7 +685,7 @@ async function sendPasswordResetEmail(user, resetToken, resetUrl) {
 }
 
 // ═══════════════════════════════════════════════════
-// Plantilla: solicitud de mejora de plan (aviso a administradores)
+// Plantilla: solicitud de plan (aviso a administradores)
 // ═══════════════════════════════════════════════════
 async function sendUpgradeRequestEmail(user, plan, note = '', to = null) {
   const recipient = to || process.env.UPGRADE_NOTIFY_EMAIL || CONFIG.replyTo;
@@ -690,7 +699,7 @@ async function sendUpgradeRequestEmail(user, plan, note = '', to = null) {
 
   const bodyHtml = `
     <p>Hola,</p>
-    <p><strong>${userName}</strong> (<a href="mailto:${userEmail}">${userEmail}</a>) solicitó mejorar su plan a <strong>${planLabel}</strong>.</p>
+    <p><strong>${userName}</strong> (<a href="mailto:${userEmail}">${userEmail}</a>) solicitó el plan <strong>${planLabel}</strong>.</p>
     ${safeNote ? `<p style="background:#eff6ff;border-left:4px solid #2563eb;padding:12px 16px;margin:16px 0;"><strong>Mensaje:</strong><br>${safeNote}</p>` : ''}
     <p>Para activarlo, entra a Configuración → Usuarios como administrador global y cambia el plan de esta cuenta. La activación es manual; no se ha realizado ningún cobro.</p>
   `;
@@ -703,7 +712,7 @@ async function sendUpgradeRequestEmail(user, plan, note = '', to = null) {
   const text = [
     'Hola,',
     '',
-    `${user.name || 'Contador'} (${user.email}) solicitó mejorar su plan a ${planLabel}.`,
+    `${user.name || 'Contador'} (${user.email}) solicitó el plan ${planLabel}.`,
     note ? `Mensaje: ${note}` : '',
     '',
     'Actívalo manualmente desde Configuración → Usuarios (rol admin global). No se ha realizado ningún cobro.',

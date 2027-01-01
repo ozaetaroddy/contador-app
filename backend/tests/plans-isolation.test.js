@@ -38,7 +38,7 @@ const companyPayload = (seed) => ({
   ambienteSRI: '1',
 });
 
-describe('Registro público, planes y aislamiento entre contadores', () => {
+describe('Registro público, planes de pago y aislamiento entre contadores', () => {
   let db;
   let authServer;
   let companyServer;
@@ -80,16 +80,26 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     await db.stop();
   });
 
-  async function register(name, email) {
+  async function register(name, email, plan = 'pro') {
     const res = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/register', {
       body: {
         name,
         email,
         password: 'ClaveSegura2026*',
+        plan,
         acceptTerms: true,
       },
     });
     assert.strictEqual(res.status, 201, res.body?.message);
+    return res.body;
+  }
+
+  async function activatePlan(userId, plan) {
+    const res = await apiRequest(authServer.baseUrl, 'PATCH', `/api/auth/users/${userId}`, {
+      token: adminToken,
+      body: { plan },
+    });
+    assert.strictEqual(res.status, 200, res.body?.message);
     return res.body;
   }
 
@@ -100,38 +110,55 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     });
   }
 
-  const registerValidation = {};
-
-  test('registro público crea contador con plan gratuito y sin privilegios', async () => {
+  test('registro público exige un plan de pago y crea la cuenta pendiente de activación', async () => {
     const weak = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/register', {
-      body: { name: 'Sin Clave', email: 'debil.register@example.com', password: 'debil123', acceptTerms: true },
+      body: { name: 'Sin Clave', email: 'debil.register@example.com', password: 'debil123', plan: 'pro', acceptTerms: true },
     });
     assert.strictEqual(weak.status, 400);
 
     const noTerms = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/register', {
-      body: { name: 'Sin Términos', email: 'sinterminos@example.com', password: 'ClaveSegura2026*', acceptTerms: false },
+      body: { name: 'Sin Términos', email: 'sinterminos@example.com', password: 'ClaveSegura2026*', plan: 'pro', acceptTerms: false },
     });
     assert.strictEqual(noTerms.status, 400);
 
+    const noPlan = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/register', {
+      body: { name: 'Sin Plan', email: 'sinplan@example.com', password: 'ClaveSegura2026*', acceptTerms: true },
+    });
+    assert.strictEqual(noPlan.status, 400);
+
+    const freePlan = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/register', {
+      body: { name: 'Plan Gratis', email: 'plan.free@example.com', password: 'ClaveSegura2026*', plan: 'free', acceptTerms: true },
+    });
+    assert.strictEqual(freePlan.status, 400);
+
     const created = await register('Contador Registro', 'registro.publico@example.com');
     assert.strictEqual(created.user.role, 'accountant');
-    assert.strictEqual(created.user.plan, 'free');
-    assert.strictEqual(created.user.planLimits.companies, 1);
+    assert.strictEqual(created.user.plan, null);
+    assert.strictEqual(created.user.planActive, false);
+    assert.strictEqual(created.user.planLimits.companies, 0);
+    assert.strictEqual(created.user.upgradeRequestedPlan, 'pro');
     assert.ok(created.token);
     assert.deepStrictEqual(created.companies, []);
 
+    const businessPending = await register('Plan Business', 'plan.business@example.com', 'business');
+    assert.strictEqual(businessPending.user.plan, null);
+    assert.strictEqual(businessPending.user.planActive, false);
+    assert.strictEqual(businessPending.user.upgradeRequestedPlan, 'business');
+
     const dup = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/register', {
-      body: { name: 'Duplicado', email: 'registro.publico@example.com', password: 'ClaveSegura2026*', acceptTerms: true },
+      body: { name: 'Duplicado', email: 'registro.publico@example.com', password: 'ClaveSegura2026*', plan: 'pro', acceptTerms: true },
     });
     assert.strictEqual(dup.status, 400);
     assert.strictEqual(dup.body.code, 'EMAIL_IN_USE');
 
     const saved = await User.findOne({ email: 'registro.publico@example.com' });
     assert.strictEqual(saved.role, 'accountant');
-    assert.strictEqual(saved.plan, 'free');
+    assert.strictEqual(saved.plan, null);
+    assert.strictEqual(saved.planLimits.companies, 0);
+    assert.strictEqual(saved.upgradeRequestedPlan, 'pro');
     assert.ok(saved.termsAcceptedAt);
 
-    // Campos no permitidos no escalan privilegios (Joi los rechaza o se ignoran).
+    // Campos no permitidos (rol) no escalan privilegios.
     const escalation = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/register', {
       body: {
         name: 'Intento Admin',
@@ -144,40 +171,35 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     });
     if (escalation.status === 201) {
       assert.strictEqual(escalation.body.user.role, 'accountant');
-      assert.strictEqual(escalation.body.user.plan, 'free');
+      assert.strictEqual(escalation.body.user.plan, null);
     } else {
       assert.strictEqual(escalation.status, 400);
     }
   });
 
-  test('plan gratuito limita a 1 empresa y el admin puede subir a pro', async () => {
+  test('cuenta pendiente no puede crear empresas; el admin activa Pro con límites de 3 empresas', async () => {
     const account = await register('Contador Límites', 'limites.empresa@example.com');
     const token = account.token;
 
+    const pending = await createCompany(token, 11);
+    assert.strictEqual(pending.status, 403);
+    assert.strictEqual(pending.body.code, 'PLAN_REQUIRED');
+
+    const upgrade = await activatePlan(account.user.id, 'pro');
+    assert.strictEqual(upgrade.plan, 'pro');
+    assert.strictEqual(upgrade.planActive, true);
+    assert.strictEqual(upgrade.planLimits.companies, 3);
+    assert.strictEqual(upgrade.upgradeRequestedPlan, null);
+
     const first = await createCompany(token, 11);
     assert.strictEqual(first.status, 201, first.body?.message);
-    assert.strictEqual(first.body.plan, 'free');
+    assert.strictEqual(first.body.plan, 'pro');
+    assert.strictEqual(first.body.planLimits.invoicesPerMonth, 500);
 
     const second = await createCompany(token, 12);
-    assert.strictEqual(second.status, 403);
-    assert.strictEqual(second.body.code, 'PLAN_LIMIT_COMPANIES');
-
-    const upgrade = await apiRequest(authServer.baseUrl, 'PATCH', `/api/auth/users/${account.user.id}`, {
-      token: adminToken,
-      body: { plan: 'pro' },
-    });
-    assert.strictEqual(upgrade.status, 200, upgrade.body?.message);
-    assert.strictEqual(upgrade.body.plan, 'pro');
-    assert.strictEqual(upgrade.body.planLimits.companies, 3);
-
-    const syncedCompany = await Company.findById(first.body._id).lean();
-    assert.strictEqual(syncedCompany.plan, 'pro');
-    assert.strictEqual(syncedCompany.planLimits.invoicesPerMonth, 500);
-
-    const secondOk = await createCompany(token, 12);
-    const thirdOk = await createCompany(token, 13);
-    assert.strictEqual(secondOk.status, 201, secondOk.body?.message);
-    assert.strictEqual(thirdOk.status, 201, thirdOk.body?.message);
+    const third = await createCompany(token, 13);
+    assert.strictEqual(second.status, 201, second.body?.message);
+    assert.strictEqual(third.status, 201, third.body?.message);
 
     const fourth = await createCompany(token, 14);
     assert.strictEqual(fourth.status, 403);
@@ -196,55 +218,63 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     });
     assert.strictEqual(planInfo.status, 200, planInfo.body?.message);
     assert.strictEqual(planInfo.body.plan, 'pro');
+    assert.strictEqual(planInfo.body.planActive, true);
     assert.strictEqual(planInfo.body.usage.companies, 3);
+
+    // Business no tiene límite de empresas y sincroniza las empresas existentes.
+    const business = await activatePlan(account.user.id, 'business');
+    assert.strictEqual(business.plan, 'business');
+    const synced = await Company.findById(first.body._id).lean();
+    assert.strictEqual(synced.plan, 'business');
+    assert.strictEqual(synced.planLimits.invoicesPerMonth, -1);
+
+    const fifth = await createCompany(token, 15);
+    assert.strictEqual(fifth.status, 201, fifth.body?.message);
   });
 
-  test('plan gratuito bloquea miembros adicionales; pro los permite', async () => {
+  test('Pro permite hasta 3 usuarios por empresa y bloquea el cuarto', async () => {
     const owner = await register('Owner Miembros', 'miembros.owner@example.com');
-    const member = await register('Invitado Miembros', 'miembros.invitado@example.com');
+    await activatePlan(owner.user.id, 'pro');
     const created = await createCompany(owner.token, 21);
     assert.strictEqual(created.status, 201, created.body?.message);
 
-    const blocked = await apiRequest(
+    const guests = await Promise.all([
+      register('Invitado Uno', 'miembros.invitado1@example.com'),
+      register('Invitado Dos', 'miembros.invitado2@example.com'),
+      register('Invitado Tres', 'miembros.invitado3@example.com'),
+    ]);
+
+    const invite = (guest) => apiRequest(
       companyServer.baseUrl,
       'POST',
       `/api/companies/${created.body._id}/members`,
       {
         token: owner.token,
         companyId: created.body._id,
-        body: { email: member.user.email, role: 'assistant' },
+        body: { email: guest.user.email, role: 'assistant' },
       }
     );
+
+    const first = await invite(guests[0]);
+    assert.strictEqual(first.status, 201, first.body?.message);
+    const second = await invite(guests[1]);
+    assert.strictEqual(second.status, 201, second.body?.message);
+
+    const blocked = await invite(guests[2]);
     assert.strictEqual(blocked.status, 403);
     assert.strictEqual(blocked.body.code, 'PLAN_LIMIT_USERS');
-
-    await User.updateOne({ _id: owner.user.id }, { $set: { plan: 'pro' } });
-    await Company.updateOne(
-      { _id: created.body._id },
-      { $set: { plan: 'pro', planLimits: { invoicesPerMonth: 500, companies: 3, users: 3, products: 1000 } } }
-    );
-
-    const allowed = await apiRequest(
-      companyServer.baseUrl,
-      'POST',
-      `/api/companies/${created.body._id}/members`,
-      {
-        token: owner.token,
-        companyId: created.body._id,
-        body: { email: member.user.email, role: 'assistant' },
-      }
-    );
-    assert.strictEqual(allowed.status, 201, allowed.body?.message);
+    assert.strictEqual(blocked.body.limit, 3);
   });
 
   test('límites de productos y facturas por mes se aplican en la empresa', async () => {
     const owner = await register('Owner Límites Empresa', 'limites.empresa2@example.com');
+    await activatePlan(owner.user.id, 'pro');
     const created = await createCompany(owner.token, 31);
     assert.strictEqual(created.status, 201, created.body?.message);
     const companyId = created.body._id;
     const contact = await createTestContact(companyId);
 
-    // Límite de productos reducido para probar el bloqueo sin crear 100 registros.
+    // Límite de productos reducido para probar el bloqueo sin crear 1000 registros.
     await Company.updateOne({ _id: companyId }, { $set: { 'planLimits.products': 2 } });
     for (const code of ['LIM-01', 'LIM-02']) {
       const ok = await apiRequest(productServer.baseUrl, 'POST', '/api/products', {
@@ -261,6 +291,16 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     });
     assert.strictEqual(blockedProduct.status, 403);
     assert.strictEqual(blockedProduct.body.code, 'PLAN_LIMIT_PRODUCTS');
+
+    // Límite 0 = empresa sin plan activo.
+    await Company.updateOne({ _id: companyId }, { $set: { 'planLimits.products': 0 } });
+    const noPlanProduct = await apiRequest(productServer.baseUrl, 'POST', '/api/products', {
+      token: owner.token,
+      companyId,
+      body: { code: 'LIM-04', name: 'Producto LIM-04', price: 10, trackStock: false },
+    });
+    assert.strictEqual(noPlanProduct.status, 403);
+    assert.strictEqual(noPlanProduct.body.code, 'PLAN_REQUIRED');
 
     // Límite de 1 factura de venta al mes.
     await Company.updateOne({ _id: companyId }, { $set: { 'planLimits.invoicesPerMonth': 1 } });
@@ -283,21 +323,23 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     });
     assert.strictEqual(secondInvoice.status, 403);
     assert.strictEqual(secondInvoice.body.code, 'PLAN_LIMIT_INVOICES');
+
+    // Empresa sin plan activo (límite 0) no puede emitir facturas de venta.
+    await Company.updateOne({ _id: companyId }, { $set: { 'planLimits.invoicesPerMonth': 0 } });
+    const noPlanInvoice = await apiRequest(invoiceServer.baseUrl, 'POST', '/api/invoices', {
+      token: owner.token,
+      companyId,
+      body: invoiceBody,
+    });
+    assert.strictEqual(noPlanInvoice.status, 403);
+    assert.strictEqual(noPlanInvoice.body.code, 'PLAN_REQUIRED');
   });
 
   test('dos contadores no pueden ver ni tocar las empresas, contactos, productos ni facturas del otro', async () => {
     const a = await register('Contador A', 'contador.a@example.com');
     const b = await register('Contador B', 'contador.b@example.com');
-    // Ambos con plan pro para poder crear dos empresas cada uno si hace falta.
-    await User.updateMany(
-      { _id: { $in: [a.user.id, b.user.id] } },
-      {
-        $set: {
-          plan: 'pro',
-          planLimits: { invoicesPerMonth: 500, companies: 3, users: 3, products: 1000 },
-        },
-      }
-    );
+    await activatePlan(a.user.id, 'pro');
+    await activatePlan(b.user.id, 'pro');
 
     const ca = await createCompany(a.token, 41);
     const cb = await createCompany(b.token, 42);
@@ -305,10 +347,6 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     assert.strictEqual(cb.status, 201, cb.body?.message);
     const companyA = ca.body;
     const companyB = cb.body;
-    await Company.updateMany(
-      { _id: { $in: [companyA._id, companyB._id] } },
-      { $set: { planLimits: { invoicesPerMonth: 500, companies: 3, users: 3, products: 1000 } } }
-    );
 
     const contactA = await createTestContact(companyA._id);
     const contactB = await createTestContact(companyB._id, { taxId: '0923456784', taxType: '05', email: 'b@example.com' });
@@ -334,8 +372,10 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     // Listados: cada contador solo ve sus empresas.
     const listA = await apiRequest(companyServer.baseUrl, 'GET', '/api/companies', { token: a.token });
     const listB = await apiRequest(companyServer.baseUrl, 'GET', '/api/companies', { token: b.token });
-    assert.deepStrictEqual(listA.body.map((c) => c._id), [companyA._id]);
-    assert.deepStrictEqual(listB.body.map((c) => c._id), [companyB._id]);
+    assert.ok(listA.body.some((c) => c._id === companyA._id));
+    assert.ok(!listA.body.some((c) => c._id === companyB._id));
+    assert.ok(listB.body.some((c) => c._id === companyB._id));
+    assert.ok(!listB.body.some((c) => c._id === companyA._id));
 
     // B intenta acceder a la empresa A por ID.
     const getA = await apiRequest(companyServer.baseUrl, 'GET', `/api/companies/${companyA._id}`, { token: b.token });
@@ -405,8 +445,8 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     assert.ok([403, 404].includes(crossCompany.status));
   });
 
-  test('solicitud de mejora de plan queda registrada y el admin la resuelve al activar', async () => {
-    const account = await register('Contador Solicitud', 'solicitud.plan@example.com');
+  test('solicitud de plan queda registrada y el admin la resuelve al activar', async () => {
+    const account = await register('Contador Solicitud', 'solicitud.plan@example.com', 'pro');
 
     const invalid = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/me/upgrade-request', {
       token: account.token,
@@ -414,68 +454,69 @@ describe('Registro público, planes y aislamiento entre contadores', () => {
     });
     assert.strictEqual(invalid.status, 400);
 
-    const current = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/me/upgrade-request', {
+    const freeRequest = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/me/upgrade-request', {
       token: account.token,
       body: { plan: 'free' },
     });
-    assert.strictEqual(current.status, 400);
+    assert.strictEqual(freeRequest.status, 400);
 
     const requested = await apiRequest(authServer.baseUrl, 'POST', '/api/auth/me/upgrade-request', {
       token: account.token,
-      body: { plan: 'pro', note: 'Somos 2 contadores en el estudio.' },
+      body: { plan: 'business', note: 'Somos 2 contadores en el estudio.' },
     });
     assert.strictEqual(requested.status, 200, requested.body?.message);
-    assert.strictEqual(requested.body.user.upgradeRequestedPlan, 'pro');
+    assert.strictEqual(requested.body.user.plan, null);
+    assert.strictEqual(requested.body.user.upgradeRequestedPlan, 'business');
     assert.ok(requested.body.user.upgradeRequestedAt);
 
     const me = await apiRequest(authServer.baseUrl, 'GET', '/api/auth/me', { token: account.token });
     assert.strictEqual(me.status, 200);
-    assert.strictEqual(me.body.upgradeRequestedPlan, 'pro');
+    assert.strictEqual(me.body.plan, null);
+    assert.strictEqual(me.body.planActive, false);
+    assert.strictEqual(me.body.upgradeRequestedPlan, 'business');
 
     const listed = await apiRequest(authServer.baseUrl, 'GET', '/api/auth/users?search=solicitud.plan', {
       token: adminToken,
     });
     assert.strictEqual(listed.status, 200);
     const listedUser = listed.body.data.find((u) => u.email === 'solicitud.plan@example.com');
-    assert.strictEqual(listedUser.upgradeRequestedPlan, 'pro');
+    assert.strictEqual(listedUser.plan, null);
+    assert.strictEqual(listedUser.upgradeRequestedPlan, 'business');
     assert.strictEqual(listedUser.upgradeRequestNote, 'Somos 2 contadores en el estudio.');
 
-    // Editar otros datos sin cambiar el plan no debe borrar la solicitud.
+    // Editar otros datos sin cambiar el plan (sigue pendiente) no borra la solicitud.
     const samePlanEdit = await apiRequest(authServer.baseUrl, 'PATCH', `/api/auth/users/${account.user.id}`, {
       token: adminToken,
-      body: { name: 'Contador Solicitud Editado', plan: 'free' },
+      body: { name: 'Contador Solicitud Editado', plan: null },
     });
     assert.strictEqual(samePlanEdit.status, 200, samePlanEdit.body?.message);
-    assert.strictEqual(samePlanEdit.body.upgradeRequestedPlan, 'pro');
+    assert.strictEqual(samePlanEdit.body.plan, null);
+    assert.strictEqual(samePlanEdit.body.upgradeRequestedPlan, 'business');
 
-    // Empresa creada con el plan gratuito; al activar Pro debe sincronizarse.
-    const company = await createCompany(account.token, 51);
-    assert.strictEqual(company.status, 201, company.body?.message);
-    assert.strictEqual(company.body.plan, 'free');
+    // Mientras está pendiente no puede crear empresas.
+    const blocked = await createCompany(account.token, 51);
+    assert.strictEqual(blocked.status, 403);
+    assert.strictEqual(blocked.body.code, 'PLAN_REQUIRED');
 
-    const activated = await apiRequest(authServer.baseUrl, 'PATCH', `/api/auth/users/${account.user.id}`, {
-      token: adminToken,
-      body: { plan: 'pro' },
-    });
-    assert.strictEqual(activated.status, 200, activated.body?.message);
-    assert.strictEqual(activated.body.plan, 'pro');
-    assert.strictEqual(activated.body.upgradeRequestedPlan, null);
+    // El admin activa Business y se limpia la solicitud.
+    const activated = await activatePlan(account.user.id, 'business');
+    assert.strictEqual(activated.plan, 'business');
+    assert.strictEqual(activated.upgradeRequestedPlan, null);
 
     const saved = await User.findById(account.user.id).lean();
     assert.ok(!saved.upgradeRequestedPlan);
-    assert.strictEqual(saved.plan, 'pro');
+    assert.strictEqual(saved.plan, 'business');
 
-    const syncedCompany = await Company.findById(company.body._id).lean();
-    assert.strictEqual(syncedCompany.plan, 'pro');
-    assert.strictEqual(syncedCompany.planLimits.companies, 3);
-    assert.strictEqual(syncedCompany.planLimits.invoicesPerMonth, 500);
+    const company = await createCompany(account.token, 51);
+    assert.strictEqual(company.status, 201, company.body?.message);
+    assert.strictEqual(company.body.plan, 'business');
+    assert.strictEqual(company.body.planLimits.companies, -1);
   });
 
-  test('datos de fixture siguen funcionando con el plan por defecto', async () => {
+  test('datos de fixture usan un plan de pago por defecto', async () => {
     const user = await createUser({ name: 'Fixture Plan', email: 'fixture.plan@example.com' });
-    assert.strictEqual(user.plan, 'free');
-    assert.strictEqual(user.planLimits.companies, 1);
-    // RUC de fixture válido para no romper helpers existentes.
+    assert.strictEqual(user.plan, 'pro');
+    assert.strictEqual(user.planLimits.companies, 3);
     assert.equal(String(VALID_RUCS.company).length, 13);
   });
 });

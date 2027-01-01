@@ -462,6 +462,12 @@ router.post(
       if (value.type === 'sale') {
         const invoiceLimit = req.company.planLimits?.invoicesPerMonth
           ?? limitsForPlan(req.company.plan).invoicesPerMonth;
+        if (invoiceLimit === 0) {
+          return res.status(403).json({
+            message: 'El plan de esta empresa no está activo. Activa un plan Pro o Business para emitir facturas de venta.',
+            code: 'PLAN_REQUIRED',
+          });
+        }
         if (!isUnlimited(invoiceLimit)) {
           const monthStart = startOfCurrentMonth();
           const used = await Invoice.countDocuments({

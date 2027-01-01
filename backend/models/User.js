@@ -5,7 +5,7 @@ const {
   PASSWORD_MAX_LENGTH,
   validatePasswordStrength,
 } = require('../utils/password');
-const { PLAN_LIMITS, limitsForPlan } = require('../config/plans');
+const { PLAN_KEYS, EMPTY_LIMITS, limitsForPlan, resolvePlan } = require('../config/plans');
 
 // ─── Constantes ──────────────────────────────────────
 const BCRYPT_ROUNDS = 12;                 // 10 → 12 (mejor seguridad en 2026)
@@ -130,22 +130,23 @@ const userSchema = new mongoose.Schema(
     },
 
     // ─── Plan comercial del contador ──────────────
+    // null = cuenta pendiente de activación (sin plan comercial activo).
     plan: {
       type: String,
-      enum: Object.keys(PLAN_LIMITS),
-      default: 'free',
+      enum: [...PLAN_KEYS, null],
+      default: null,
       index: true,
     },
     planLimits: {
-      invoicesPerMonth: { type: Number, default: PLAN_LIMITS.free.invoicesPerMonth },
-      companies: { type: Number, default: PLAN_LIMITS.free.companies },
-      users: { type: Number, default: PLAN_LIMITS.free.users },
-      products: { type: Number, default: PLAN_LIMITS.free.products },
+      invoicesPerMonth: { type: Number, default: EMPTY_LIMITS.invoicesPerMonth },
+      companies: { type: Number, default: EMPTY_LIMITS.companies },
+      users: { type: Number, default: EMPTY_LIMITS.users },
+      products: { type: Number, default: EMPTY_LIMITS.products },
     },
     termsAcceptedAt: { type: Date },
     termsVersion: { type: String, maxlength: 20 },
-    // Solicitud de mejora de plan (activación manual por un admin)
-    upgradeRequestedPlan: { type: String, enum: [...Object.keys(PLAN_LIMITS), null], default: null },
+    // Solicitud de plan (registro público o cambio de plan; activación manual)
+    upgradeRequestedPlan: { type: String, enum: [...PLAN_KEYS, null], default: null },
     upgradeRequestedAt: { type: Date, default: null },
     upgradeRequestNote: { type: String, maxlength: 500, default: '' },
 
@@ -218,7 +219,7 @@ userSchema.pre('save', function () {
  * Pre-save: sincronizar límites cuando cambia el plan.
  */
 userSchema.pre('save', function () {
-  if ((this.isModified('plan') || !this.planLimits) && PLAN_LIMITS[this.plan]) {
+  if (this.isModified('plan') || !this.planLimits) {
     this.planLimits = limitsForPlan(this.plan);
   }
   return;
@@ -347,8 +348,8 @@ userSchema.methods.publicInfo = function () {
     name: this.name,
     email: this.email,
     role: this.role,
-    plan: this.plan || 'free',
-    planLimits: this.planLimits || limitsForPlan(this.plan),
+    plan: resolvePlan(this.plan, this.role),
+    planLimits: limitsForPlan(resolvePlan(this.plan, this.role)),
     upgradeRequestedPlan: this.upgradeRequestedPlan || null,
     upgradeRequestedAt: this.upgradeRequestedAt || null,
     active: this.active,

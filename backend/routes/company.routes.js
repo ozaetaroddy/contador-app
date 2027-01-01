@@ -10,7 +10,7 @@ const Product = require('../models/Product');
 const User = require('../models/User');
 const { safeRegex } = require('../utils/security');
 const { isValidImageDataUrl } = require('../utils/image');
-const { limitsForPlan, isUnlimited } = require('../config/plans');
+const { limitsForPlan, resolvePlan, isUnlimited } = require('../config/plans');
 
 const { protect } = require('../middleware/auth.middleware');
 const { requireCompany } = require('../middleware/company.middleware');
@@ -214,8 +214,14 @@ router.post('/', async (req, res, next) => {
       });
     }
 
-    const plan = req.user.plan || 'free';
-    const userLimits = req.user.planLimits || limitsForPlan(plan);
+    const plan = resolvePlan(req.user.plan, req.user.role);
+    if (!plan) {
+      return res.status(403).json({
+        message: 'Tu cuenta no tiene un plan activo. Solicita la activación de un plan Pro o Business para crear empresas.',
+        code: 'PLAN_REQUIRED',
+      });
+    }
+    const userLimits = limitsForPlan(plan);
     const ownedCount = await Company.countDocuments({
       owner: req.user._id,
       deletedAt: null,
@@ -524,6 +530,12 @@ router.post(
 
       const userLimit = req.company.planLimits?.users ?? limitsForPlan(req.company.plan).users;
       const memberCount = req.company.members.length || 1;
+      if (userLimit === 0) {
+        return res.status(403).json({
+          message: 'El plan de esta empresa no está activo. Activa un plan Pro o Business para añadir miembros.',
+          code: 'PLAN_REQUIRED',
+        });
+      }
       if (!isUnlimited(userLimit) && memberCount >= userLimit) {
         return res.status(403).json({
           message: `El plan de esta empresa permite hasta ${userLimit} usuario(s). Mejora el plan para añadir más miembros.`,

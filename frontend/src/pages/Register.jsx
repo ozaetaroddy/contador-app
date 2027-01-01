@@ -13,7 +13,7 @@ import { useSessionTransition } from '../components/SessionTransition';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { isEmail } from '../lib/format';
 import { PASSWORD_HINT, validatePassword } from '../lib/password';
-import { planName } from '../lib/plans';
+import { PLAN_CATALOG, formatPrice, planName } from '../lib/plans';
 
 export default function Register() {
   const { setUser } = useAuth();
@@ -26,6 +26,7 @@ export default function Register() {
   const validRequestedPlan = ['pro', 'business'].includes(requestedPlan) ? requestedPlan : null;
 
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
+  const [plan, setPlan] = useState(validRequestedPlan || 'pro');
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -64,13 +65,14 @@ export default function Register() {
         name: form.name.trim(),
         email: form.email.trim().toLowerCase(),
         password: form.password,
+        plan,
         acceptTerms: true,
       });
       session.setToken(data.token);
       runTransition(
         {
           label: 'Cuenta creada',
-          sublabel: 'Preparando tu espacio de trabajo…',
+          sublabel: 'Registrando tu solicitud de plan…',
           variant: 'login',
         },
         () => {
@@ -78,7 +80,9 @@ export default function Register() {
             setUser(data.user);
             navigate('/empresas', { replace: true, motion: false });
           });
-          toast.success('Cuenta creada. Ahora registra tu primera empresa para comenzar.');
+          toast.success(
+            `Cuenta creada. Tu solicitud del plan ${planName(data.user?.upgradeRequestedPlan || plan)} quedó registrada; un administrador coordinará el pago y activará tu cuenta.`
+          );
           refreshCompanies().catch(() => {});
         }
       );
@@ -90,17 +94,44 @@ export default function Register() {
 
   return (
     <AuthShell
-      title="Crear cuenta gratis"
-      subtitle="Regístrate como contador y administra tus propias empresas. Sin tarjeta de crédito."
+      title="Elige tu plan y crea tu cuenta"
+      subtitle="Regístrate como contador y administra tus propias empresas. La activación del plan es manual y la coordina un administrador."
     >
       <form onSubmit={submit} noValidate>
         {error && <Alert tone="danger" style={{ marginBottom: 16 }}>{error}</Alert>}
-        {validRequestedPlan && !error && (
+        {!error && (
           <Alert tone="info" style={{ marginBottom: 16 }}>
-            Crearás tu cuenta con el plan gratuito. Cuando registres tu empresa podrás solicitar
-            el plan {planName(validRequestedPlan)} desde Configuración → Plan.
+            Todos los planes son de pago. Al crear tu cuenta, tu solicitud quedará pendiente:
+            un administrador se comunicará contigo para coordinar el pago y activar el plan.
           </Alert>
         )}
+
+        <div className="field" style={{ marginBottom: 16 }}>
+          <span className="field-label">Plan que deseas activar <span className="required">*</span></span>
+          <div className="lp-register-plans" role="radiogroup" aria-label="Plan comercial">
+            {PLAN_CATALOG.map((item) => {
+              const selected = plan === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`lp-register-plan${selected ? ' is-selected' : ''}`}
+                  onClick={() => setPlan(item.id)}
+                >
+                  <span className="row between gap-8">
+                    <strong>{item.name}</strong>
+                    <span className="lp-register-plan-price">
+                      {formatPrice(item.price)}<small> USD / mes</small>
+                    </span>
+                  </span>
+                  <span className="xsmall muted">{item.tagline}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <Field label="Nombre completo" required hint="Se mostrará en la aplicación y en la información de tus empresas.">
           <div className="input-affix">

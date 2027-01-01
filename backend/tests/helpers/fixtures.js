@@ -59,6 +59,7 @@ async function createUser(overrides = {}) {
     email: uniqueEmail(),
     password: 'Password123!',
     role: 'accountant',
+    plan: 'pro',
     ...overrides,
   });
 }
@@ -73,6 +74,7 @@ async function createTestCompany(overrides = {}) {
     establecimiento: '001',
     puntoEmision: '001',
     owner: owner._id,
+    plan: 'pro',
     ambienteSRI: '1',
     certificado: {
       p12Encrypted: 'fake-p12-encrypted',

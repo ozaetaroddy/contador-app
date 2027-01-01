@@ -14,7 +14,7 @@ const REGIMENES = {
   rise: { obligadoContabilidad: false, rimpe: true },
 };
 
-const { PLAN_LIMITS, limitsForPlan } = require('../config/plans');
+const { PLAN_LIMITS, PLAN_KEYS, EMPTY_LIMITS, limitsForPlan } = require('../config/plans');
 
 // ─── Helpers de validación ───────────────────────────
 /**
@@ -214,12 +214,13 @@ const companySchema = new mongoose.Schema(
     },
 
     // ─── Plan comercial ───────────────────────────
-    plan: { type: String, enum: Object.keys(PLAN_LIMITS), default: 'free' },
+    // null = empresa de una cuenta sin plan activo (límites en cero).
+    plan: { type: String, enum: [...PLAN_KEYS, null], default: null },
     planLimits: {
-      invoicesPerMonth: { type: Number, default: PLAN_LIMITS.free.invoicesPerMonth },
-      companies: { type: Number, default: PLAN_LIMITS.free.companies },
-      users: { type: Number, default: PLAN_LIMITS.free.users },
-      products: { type: Number, default: PLAN_LIMITS.free.products },
+      invoicesPerMonth: { type: Number, default: EMPTY_LIMITS.invoicesPerMonth },
+      companies: { type: Number, default: EMPTY_LIMITS.companies },
+      users: { type: Number, default: EMPTY_LIMITS.users },
+      products: { type: Number, default: EMPTY_LIMITS.products },
     },
 
     // ─── Estado ───────────────────────────────────
@@ -285,7 +286,7 @@ companySchema.pre('save', function () {
 
 // 3. Sincronizar planLimits cuando cambia el plan
 companySchema.pre('save', function () {
-  if ((this.isModified('plan') || !this.planLimits) && PLAN_LIMITS[this.plan]) {
+  if (this.isModified('plan') || !this.planLimits) {
     this.planLimits = limitsForPlan(this.plan);
   }
   return;

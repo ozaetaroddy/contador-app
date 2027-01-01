@@ -17,7 +17,9 @@ const { isValidImageDataUrl } = require('../utils/image');
 const { protect, signToken } = require('../middleware/auth.middleware');
 const { requireAdmin } = require('../middleware/admin.middleware');
 const { sendPasswordResetEmail, sendWelcomeEmail, sendUpgradeRequestEmail } = require('../services/email.service');
-const { PLAN_KEYS, PLAN_LIMITS, limitsForPlan, startOfCurrentMonth } = require('../config/plans');
+const {
+  PLAN_KEYS, EMPTY_LIMITS, limitsForPlan, resolvePlan, startOfCurrentMonth,
+} = require('../config/plans');
 const Invoice = require('../models/Invoice');
 const Product = require('../models/Product');
 
@@ -66,6 +68,10 @@ const registerSchema = Joi.object({
   name: Joi.string().min(2).max(100).required(),
   email: Joi.string().email().required(),
   password: passwordJoi(),
+  plan: Joi.string().valid(...PLAN_KEYS).required().messages({
+    'any.only': 'Selecciona un plan válido (Pro o Business).',
+    'any.required': 'Selecciona el plan que deseas activar.',
+  }),
   acceptTerms: Joi.boolean().valid(true).required().messages({
     'any.only': 'Debes aceptar los términos y la política de privacidad para crear tu cuenta.',
     'any.required': 'Debes aceptar los términos y la política de privacidad para crear tu cuenta.',
@@ -80,6 +86,7 @@ const createUserSchema = Joi.object({
   password: passwordJoi(),
   // 🔧 FIX 12: incluir viewer
   role: Joi.string().valid('admin', 'accountant', 'viewer').default('accountant'),
+  plan: Joi.string().valid(...PLAN_KEYS).optional(),
   phone: Joi.string().allow('').max(30).optional(),
   mobile: Joi.string().allow('').max(30).optional(),
   // ⚠️ Campos deprecated (se ignoran en User, se crean en Company si vienen)
@@ -140,7 +147,7 @@ const resetPasswordSchema = Joi.object({
 const updateUserSchema = Joi.object({
   name: Joi.string().min(2).max(100).optional(),
   role: Joi.string().valid('admin', 'accountant', 'viewer').optional(),
-  plan: Joi.string().valid(...PLAN_KEYS).optional(),
+  plan: Joi.string().valid(...PLAN_KEYS).allow(null).optional(),
   active: Joi.boolean().optional(),
   phone: Joi.string().allow('').max(30).optional(),
   mobile: Joi.string().allow('').max(30).optional(),
@@ -166,35 +173,59 @@ const updateNotificationsSchema = Joi.object({
 }).min(1);
 
 const upgradeRequestSchema = Joi.object({
-  plan: Joi.string().valid('pro', 'business').required().messages({
+  plan: Joi.string().valid(...PLAN_KEYS).required().messages({
     'any.only': 'Solo puedes solicitar los planes Pro o Business.',
     'any.required': 'Selecciona el plan que deseas.',
   }),
   note: Joi.string().allow('').max(500).optional(),
 });
 
+// Notifica a los administradores globales sobre una solicitud de plan.
+// Best-effort: un fallo de correo nunca bloquea el registro ni la solicitud.
+const notifyUpgradeRequest = async (user, plan, note = '') => {
+  try {
+    const admins = await User.find({
+      role: 'admin',
+      active: true,
+      deletedAt: null,
+    }).select('email').lean();
+    const recipients = admins.map((a) => a.email).filter(Boolean);
+    const override = process.env.UPGRADE_NOTIFY_EMAIL;
+    const targets = override ? [override] : recipients;
+    await Promise.all(
+      targets.map((to) => sendUpgradeRequestEmail(user, plan, note, to))
+    );
+  } catch (mailErr) {
+    log('warn', `No se pudo notificar solicitud de plan: ${mailErr.message}`);
+  }
+};
+
 // ─── Serializer de usuario (para respuestas) ────────
-const serializeUser = (user) => ({
-  id: user._id,
-  name: user.name,
-  email: user.email,
-  role: user.role,
-  plan: user.plan || 'free',
-  planLimits: user.planLimits || limitsForPlan(user.plan || 'free'),
-  upgradeRequestedPlan: user.upgradeRequestedPlan || null,
-  upgradeRequestedAt: user.upgradeRequestedAt || null,
-  upgradeRequestNote: user.upgradeRequestNote || '',
-  phone: user.phone,
-  mobile: user.mobile,
-  avatarUrl: user.avatarUrl,
-  avatarBase64: user.avatarBase64 || '',
-  emailVerified: user.emailVerified,
-  active: user.active,
-  preferences: user.preferences,
-  notifications: user.notifications,
-  lastLoginAt: user.lastLoginAt,
-  createdAt: user.createdAt,
-});
+const serializeUser = (user) => {
+  const plan = resolvePlan(user.plan, user.role);
+  return {
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    plan,
+    planActive: Boolean(plan),
+    planLimits: limitsForPlan(plan),
+    upgradeRequestedPlan: user.upgradeRequestedPlan || null,
+    upgradeRequestedAt: user.upgradeRequestedAt || null,
+    upgradeRequestNote: user.upgradeRequestNote || '',
+    phone: user.phone,
+    mobile: user.mobile,
+    avatarUrl: user.avatarUrl,
+    avatarBase64: user.avatarBase64 || '',
+    emailVerified: user.emailVerified,
+    active: user.active,
+    preferences: user.preferences,
+    notifications: user.notifications,
+    lastLoginAt: user.lastLoginAt,
+    createdAt: user.createdAt,
+  };
+};
 
 // ═══════════════════════════════════════════════════
 // POST /api/auth/register — registro público de contadores
@@ -216,22 +247,27 @@ router.post('/register', async (req, res, next) => {
       });
     }
 
-    // El rol y el plan nunca se aceptan desde el cliente: todo registro nuevo
-    // nace como contador con plan gratuito.
+    // El rol nunca se acepta desde el cliente: todo registro nace como contador.
+    // El plan elegido queda como solicitud pendiente: la activación es manual y
+    // la cuenta no puede operar hasta que un administrador active un plan.
+    const requestedPlan = value.plan;
     const user = await User.create({
       name: value.name.trim(),
       email,
       password: value.password,
       role: 'accountant',
-      plan: 'free',
-      planLimits: limitsForPlan('free'),
+      plan: null,
+      planLimits: limitsForPlan(null),
+      upgradeRequestedPlan: requestedPlan,
+      upgradeRequestedAt: new Date(),
+      upgradeRequestNote: 'Solicitud creada desde el registro público.',
       termsAcceptedAt: new Date(),
       termsVersion: TERMS_VERSION,
     });
 
     await user.registerSuccessfulLogin(getClientIp(req));
     const token = signToken(user._id);
-    log('info', `Registro público: ${user.email} plan=${user.plan}`);
+    log('info', `Registro público: ${user.email} solicita plan=${requestedPlan}`);
 
     // Correo de bienvenida best-effort: no bloquea ni hace fallar el registro.
     try {
@@ -240,8 +276,11 @@ router.post('/register', async (req, res, next) => {
       log('warn', `No se pudo enviar bienvenida a ${user.email}: ${mailErr.message}`);
     }
 
+    // Aviso a administradores sobre la nueva solicitud de plan (best-effort).
+    await notifyUpgradeRequest(user, requestedPlan, user.upgradeRequestNote);
+
     res.status(201).json({
-      message: 'Cuenta creada correctamente.',
+      message: `Cuenta creada. Tu solicitud para el plan ${requestedPlan === 'business' ? 'Business' : 'Pro'} quedó registrada; un administrador se comunicará contigo para coordinar el pago y activarla.`,
       token,
       user: serializeUser(user),
       companies: [],
@@ -263,8 +302,8 @@ router.post('/register', async (req, res, next) => {
 router.get('/me/plan', protect, async (req, res, next) => {
   try {
     const user = req.user;
-    const plan = user.plan || 'free';
-    const limits = user.planLimits || limitsForPlan(plan);
+    const plan = resolvePlan(user.plan, user.role);
+    const limits = limitsForPlan(plan);
     const ownedCompanies = await Company.find({
       owner: user._id,
       deletedAt: null,
@@ -319,6 +358,7 @@ router.get('/me/plan', protect, async (req, res, next) => {
 
     res.json({
       plan,
+      planActive: Boolean(plan),
       planName: plan,
       limits,
       usage: {
@@ -326,18 +366,22 @@ router.get('/me/plan', protect, async (req, res, next) => {
         invoicesThisMonth,
         activeCompany: activeCompanyUsage,
       },
+      upgradeRequestedPlan: user.upgradeRequestedPlan || null,
+      upgradeRequestedAt: user.upgradeRequestedAt || null,
+      upgradeRequestNote: user.upgradeRequestNote || '',
       periodStart: start,
       plans: PLAN_KEYS.reduce((acc, key) => {
         acc[key] = limitsForPlan(key);
         return acc;
       }, {}),
-      currentPlanLimits: PLAN_LIMITS[plan] || PLAN_LIMITS.free,
+      currentPlanLimits: limitsForPlan(plan),
+      emptyLimits: EMPTY_LIMITS,
     });
   } catch (error) { next(error); }
 });
 
 // ═══════════════════════════════════════════════════
-// POST /api/auth/me/upgrade-request — solicitar mejora de plan
+// POST /api/auth/me/upgrade-request — solicitar activación o cambio de plan
 // La activación es manual: un admin global cambia el plan desde Usuarios.
 // ═══════════════════════════════════════════════════
 router.post('/me/upgrade-request', protect, async (req, res, next) => {
@@ -348,7 +392,7 @@ router.post('/me/upgrade-request', protect, async (req, res, next) => {
         message: error.details.map((d) => d.message).join(' | '),
       });
     }
-    const currentPlan = req.user.plan || 'free';
+    const currentPlan = resolvePlan(req.user.plan, req.user.role);
     if (currentPlan === value.plan || currentPlan === 'business') {
       return res.status(400).json({
         message: currentPlan === 'business'
@@ -367,21 +411,7 @@ router.post('/me/upgrade-request', protect, async (req, res, next) => {
     await user.save();
 
     // Aviso por correo a los administradores globales (best-effort).
-    try {
-      const admins = await User.find({
-        role: 'admin',
-        active: true,
-        deletedAt: null,
-      }).select('email').lean();
-      const recipients = admins.map((a) => a.email).filter(Boolean);
-      const override = process.env.UPGRADE_NOTIFY_EMAIL;
-      const targets = override ? [override] : recipients;
-      await Promise.all(
-        targets.map((to) => sendUpgradeRequestEmail(user, value.plan, user.upgradeRequestNote, to))
-      );
-    } catch (mailErr) {
-      log('warn', `No se pudo notificar solicitud de plan: ${mailErr.message}`);
-    }
+    await notifyUpgradeRequest(user, value.plan, user.upgradeRequestNote);
 
     log('info', `Solicitud de plan ${value.plan} de ${user.email}`);
     res.json({
@@ -837,8 +867,11 @@ router.post('/users', protect, requireAdmin, async (req, res, next) => {
       ...userData
     } = value;
 
+    const plan = userData.plan || (userData.role === 'admin' ? 'business' : 'pro');
     const user = await User.create({
       ...userData,
+      plan,
+      planLimits: limitsForPlan(plan),
       emailVerified: true, // creado por admin = verificado
       createdBy: req.user._id,
     });
@@ -951,16 +984,18 @@ router.patch('/users/:id', protect, requireAdmin, async (req, res, next) => {
       }
     }
 
-    const previousPlan = user.plan || 'free';
-    const planChanged = Boolean(value.plan) && value.plan !== previousPlan;
+    const previousPlan = user.plan || null;
+    const nextPlan = value.plan === undefined ? previousPlan : (value.plan || null);
+    const planChanged = nextPlan !== previousPlan;
 
     Object.assign(user, value);
+    if (value.plan !== undefined) user.plan = nextPlan;
     user.updatedBy = req.user._id;
     if (planChanged) {
-      // Al activar un plan distinto se limpia la solicitud pendiente.
-      user.upgradeRequestedPlan = undefined;
-      user.upgradeRequestedAt = undefined;
-      user.upgradeRequestNote = undefined;
+      // Al activar o cambiar un plan se limpia la solicitud pendiente.
+      user.upgradeRequestedPlan = null;
+      user.upgradeRequestedAt = null;
+      user.upgradeRequestNote = '';
     }
     await user.save();
 
@@ -968,7 +1003,7 @@ router.patch('/users/:id', protect, requireAdmin, async (req, res, next) => {
     if (planChanged) {
       await Company.updateMany(
         { owner: user._id, deletedAt: null },
-        { $set: { plan: value.plan, planLimits: limitsForPlan(value.plan) } }
+        { $set: { plan: nextPlan, planLimits: limitsForPlan(nextPlan) } }
       );
     }
 

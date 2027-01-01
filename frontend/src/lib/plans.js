@@ -1,34 +1,20 @@
 // lib/plans.js
 // Catálogo comercial de planes de ContadorApp. Los límites espejan
-// backend/config/plans.js. Los precios son de lanzamiento y pueden ajustarse
-// aquí sin tocar las pantallas; la activación es manual (sin cobro automático).
+// backend/config/plans.js. Todos los planes son de pago y la activación es
+// manual (sin cobro automático). Los precios pueden ajustarse aquí sin tocar
+// las pantallas.
 
 export const PLAN_PRICES = {
-  free: 0,
-  pro: 19,
-  business: 49,
+  pro: 29,
+  business: 79,
 };
 
 export const PRICE_NOTE =
-  'Precios de lanzamiento en USD, sin IVA. La activación es manual: solicita tu plan y un administrador lo activa y coordina el pago. No se realiza ningún cobro automático.';
+  'Precios en USD, sin IVA. Todos los planes son de pago. La activación es manual: al crear tu cuenta solicitas el plan y un administrador lo activa y coordina el pago. No se realiza ningún cobro automático.';
+
+export const NO_PLAN_LIMITS = { companies: 0, users: 0, invoicesPerMonth: 0, products: 0 };
 
 export const PLAN_CATALOG = [
-  {
-    id: 'free',
-    name: 'Gratis',
-    price: PLAN_PRICES.free,
-    tagline: 'Para empezar con una empresa y probar todo el flujo contable.',
-    limits: { companies: 1, users: 1, invoicesPerMonth: 50, products: 100 },
-    features: [
-      '1 empresa administrada',
-      '1 usuario por empresa',
-      '50 facturas de venta al mes',
-      '100 productos',
-      'Facturación electrónica, SRI, RIDE y XML',
-      'Calendario tributario y reportes',
-    ],
-    cta: 'Crear cuenta gratis',
-  },
   {
     id: 'pro',
     name: 'Pro',
@@ -69,7 +55,9 @@ export const PLAN_BY_ID = PLAN_CATALOG.reduce((acc, plan) => {
   return acc;
 }, {});
 
-export const planName = (id) => PLAN_BY_ID[id]?.name || 'Gratis';
+export const isPlanActive = (id) => Boolean(PLAN_BY_ID[id]);
+
+export const planName = (id) => PLAN_BY_ID[id]?.name || 'Sin plan activo';
 
 export const formatLimit = (value) => {
   if (typeof value !== 'number') return '—';

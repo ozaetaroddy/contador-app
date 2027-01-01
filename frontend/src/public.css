@@ -829,6 +829,66 @@
   color: var(--accent);
 }
 
+/* ─── Selector de plan (registro y activación) ─────────────────────── */
+.lp-register-plans {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lp-register-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: default;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+button.lp-register-plan {
+  cursor: pointer;
+}
+
+button.lp-register-plan:hover {
+  border-color: rgba(37, 99, 235, 0.42);
+}
+
+.lp-register-plan:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lp-register-plan.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: linear-gradient(180deg, var(--accent-soft), transparent 70%), var(--glass-bg);
+}
+
+.lp-register-plan-price {
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.lp-register-plan-price small {
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 560px) {
+  .lp-register-plans {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ─── Responsive ───────────────────────────────────────────────────── */
 @media (max-width: 1024px) {
   .lp-hero {

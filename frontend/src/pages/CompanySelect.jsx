@@ -14,12 +14,14 @@ import {
 } from '../components/ui';
 import { draftKey, loadDraft, removeDraft, useDraft } from '../hooks/useDraft';
 import {
-  REGIMENES, companyRoleLabel, initials, isEmail, onlyDigits, regimenLabel,
+  REGIMENES, companyRoleLabel, formatDateTime, initials, isEmail, onlyDigits, regimenLabel,
 } from '../lib/format';
 import ImagePicker, { CompanyLogo, UserAvatar } from '../components/Media';
 import { useSessionTransition } from '../components/SessionTransition';
 import { useAppNavigate } from '../hooks/useAppNavigate';
-import { formatLimit, planName } from '../lib/plans';
+import {
+  PLAN_CATALOG, formatLimit, formatPrice, planName,
+} from '../lib/plans';
 
 const EMPTY_FORM = {
   ruc: '',
@@ -47,7 +49,7 @@ const EMPTY_FORM = {
 export default function CompanySelect() {
   const navigate = useAppNavigate();
   const { runTransition } = useSessionTransition();
-  const { user, logout } = useAuth();
+  const { user, logout, updateUserLocal } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { companies, loading, refreshCompanies, selectCompany, createCompany } = useCompany();
   const toast = useToast();
@@ -61,6 +63,8 @@ export default function CompanySelect() {
   const [restored, setRestored] = useState(false);
   const [restoredAt, setRestoredAt] = useState(0);
   const [planInfo, setPlanInfo] = useState(null);
+  const [requestingPlan, setRequestingPlan] = useState('');
+  const [planError, setPlanError] = useState('');
   const draft = useDraft(draftStorageKey, { form }, { enabled: modalOpen });
 
   useEffect(() => {
@@ -73,18 +77,47 @@ export default function CompanySelect() {
       .catch(() => setPlanInfo(null));
   }, [companies.length]);
 
+  const pendingPlan = planInfo
+    ? !planInfo.planActive
+    : Boolean(user && user.planActive === false);
+  const requestedPlan = planInfo?.upgradeRequestedPlan || user?.upgradeRequestedPlan || null;
   const companyLimit = planInfo?.limits?.companies;
-  const atCompanyLimit = Boolean(planInfo)
+  const atCompanyLimit = !pendingPlan
+    && Boolean(planInfo)
     && typeof companyLimit === 'number'
     && companyLimit > 0
     && companies.length >= companyLimit;
+  const planBlocked = pendingPlan || atCompanyLimit;
 
   const openPlan = () => {
     if (companies.length > 0) {
       selectCompany(companies[0]);
       navigate('/configuracion?tab=plan');
+    } else if (pendingPlan) {
+      const target = document.getElementById('activar-plan');
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } else {
       navigate('/inicio#planes');
+    }
+  };
+
+  const requestPlan = async (planId) => {
+    setRequestingPlan(planId);
+    setPlanError('');
+    try {
+      const { data } = await api.post('/auth/me/upgrade-request', { plan: planId, note: '' });
+      if (data?.user) updateUserLocal(data.user);
+      setPlanInfo((prev) => (prev ? {
+        ...prev,
+        upgradeRequestedPlan: data?.user?.upgradeRequestedPlan || planId,
+        upgradeRequestedAt: data?.user?.upgradeRequestedAt || new Date().toISOString(),
+        upgradeRequestNote: data?.user?.upgradeRequestNote || '',
+      } : prev));
+      toast.success(data?.message || `Solicitud del plan ${planName(planId)} registrada.`);
+    } catch (err) {
+      setPlanError(errorMessage(err));
+    } finally {
+      setRequestingPlan('');
     }
   };
 
@@ -247,7 +280,9 @@ export default function CompanySelect() {
             <Button variant="secondary" icon={RefreshCw} onClick={() => refreshCompanies()} disabled={loading}>
               Actualizar
             </Button>
-            {atCompanyLimit ? (
+            {pendingPlan ? (
+              <Button variant="primary" icon={Sparkles} onClick={openPlan}>Solicitar activación</Button>
+            ) : atCompanyLimit ? (
               <Button variant="primary" icon={Sparkles} onClick={openPlan}>Mejorar plan</Button>
             ) : (
               <Button variant="primary" icon={Plus} onClick={openCreate}>Crear empresa</Button>
@@ -255,7 +290,61 @@ export default function CompanySelect() {
           </div>
         </div>
 
-        {planInfo && (
+        {pendingPlan && (
+          <div className="card" id="activar-plan" style={{ marginBottom: 18 }}>
+            <div className="card-header bordered">
+              <div>
+                <h2 className="card-title">Activa tu plan para comenzar</h2>
+                <p className="card-subtitle">
+                  Todos los planes son de pago. Elige el plan que necesitas; un administrador coordinará el pago y activará tu cuenta.
+                </p>
+              </div>
+              <Badge tone="warning"><CreditCard size={12} /> Pendiente de activación</Badge>
+            </div>
+            <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {requestedPlan && (
+                <Alert tone="info" title={`Solicitud registrada: plan ${planName(requestedPlan)}`}>
+                  Registramos tu solicitud{planInfo?.upgradeRequestedAt ? ` el ${formatDateTime(planInfo.upgradeRequestedAt)}` : ''}. Un administrador se comunicará contigo para coordinar el pago y activar tu cuenta.
+                </Alert>
+              )}
+              {planError && <Alert tone="danger">{planError}</Alert>}
+              <div className="lp-register-plans" role="radiogroup" aria-label="Planes disponibles">
+                {PLAN_CATALOG.map((plan) => {
+                  const isRequested = requestedPlan === plan.id;
+                  return (
+                    <div key={plan.id} className={`lp-register-plan${isRequested ? ' is-selected' : ''}`}>
+                      <span className="row between gap-8">
+                        <strong>{plan.name}</strong>
+                        <span className="lp-register-plan-price">
+                          {formatPrice(plan.price)}<small> USD / mes</small>
+                        </span>
+                      </span>
+                      <span className="xsmall muted">{plan.tagline}</span>
+                      <div className="row between wrap gap-8" style={{ marginTop: 4 }}>
+                        <span className="xsmall muted">
+                          {formatLimit(plan.limits.companies)} empresas · {formatLimit(plan.limits.users)} usuarios · {formatLimit(plan.limits.invoicesPerMonth)} facturas/mes
+                        </span>
+                        <Button
+                          size="sm"
+                          variant={isRequested ? 'secondary' : 'primary'}
+                          loading={requestingPlan === plan.id}
+                          onClick={() => requestPlan(plan.id)}
+                        >
+                          {isRequested ? `Reenviar ${plan.name}` : `Solicitar ${plan.name}`}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="small muted" style={{ margin: 0 }}>
+                La activación es manual y no se realizan cobros automáticos. Precios en USD, sin IVA.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {planInfo && !pendingPlan && (
           <div className="card" style={{ marginBottom: 18 }}>
             <div className="row between wrap gap-12" style={{ padding: '14px 18px' }}>
               <div className="row gap-8 wrap">
@@ -281,14 +370,16 @@ export default function CompanySelect() {
         {loading && companies.length === 0 ? (
           <div className="loading-inline"><Spinner /> Cargando empresas…</div>
         ) : companies.length === 0 ? (
-          <div className="card">
-            <EmptyState
-              icon={Building2}
-              title="Aún no tienes empresas"
-              description="Crea tu primera empresa con su RUC y datos fiscales para empezar a facturar y llevar contabilidad."
-              action={<Button variant="primary" icon={Plus} onClick={openCreate}>Crear mi primera empresa</Button>}
-            />
-          </div>
+          pendingPlan ? null : (
+            <div className="card">
+              <EmptyState
+                icon={Building2}
+                title="Aún no tienes empresas"
+                description="Crea tu primera empresa con su RUC y datos fiscales para empezar a facturar y llevar contabilidad."
+                action={<Button variant="primary" icon={Plus} onClick={openCreate}>Crear mi primera empresa</Button>}
+              />
+            </div>
+          )
         ) : (
           <div className="company-grid">
             {companies.map((company) => {
@@ -340,7 +431,7 @@ export default function CompanySelect() {
                 </button>
               );
             })}
-            {atCompanyLimit ? (
+            {planBlocked ? (
               <button type="button" className="company-card add" onClick={openPlan}>
                 <span
                   style={{
@@ -356,9 +447,13 @@ export default function CompanySelect() {
                   <Sparkles size={21} />
                 </span>
                 <div>
-                  <div className="strong" style={{ fontSize: 14.5 }}>Amplía tu plan</div>
+                  <div className="strong" style={{ fontSize: 14.5 }}>
+                    {pendingPlan ? 'Activa tu plan' : 'Amplía tu plan'}
+                  </div>
                   <div className="small muted" style={{ marginTop: 3 }}>
-                    Tu plan {planName(planInfo?.plan)} permite hasta {formatLimit(companyLimit)} empresa(s). Mejora tu plan para administrar más.
+                    {pendingPlan
+                      ? 'Tu cuenta está pendiente de activación. Solicita un plan Pro o Business para crear más empresas.'
+                      : `Tu plan ${planName(planInfo?.plan)} permite hasta ${formatLimit(companyLimit)} empresa(s). Mejora tu plan para administrar más.`}
                   </div>
                 </div>
               </button>

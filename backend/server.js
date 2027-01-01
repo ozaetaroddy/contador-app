@@ -86,6 +86,8 @@ const redactSensitiveUrl = (rawUrl) =>
 // ═══════════════════════════════════════════════════
 const connectDB = require('./config/db');
 const User = require('./models/User');
+const Company = require('./models/Company');
+const { PLAN_KEYS, limitsForPlan } = require('./config/plans');
 
 const authRoutes = require('./routes/auth.routes');
 const invoiceRoutes = require('./routes/invoice.routes');
@@ -546,6 +548,8 @@ const seedInitialAdmin = async () => {
       email,
       password,
       role: 'admin',
+      plan: 'business',
+      planLimits: limitsForPlan('business'),
       emailVerified: true, // creado por el sistema
       // ⚠️ NO se pasan ruc/razonSocial/dirMatriz (ahora van en Company)
       // El admin los creará al entrar por primera vez en /empresas
@@ -558,6 +562,53 @@ const seedInitialAdmin = async () => {
 };
 
 // ═══════════════════════════════════════════════════
+// Migración de planes legados (antes existía un plan gratuito)
+// ═══════════════════════════════════════════════════
+// - Administradores globales pasan a Business (acceso total del sistema).
+// - Cuentas sin plan comercial válido quedan pendientes (plan null, límites 0).
+// - Empresas de administradores se sincronizan a Business; el resto de
+//   empresas legadas quedan sin plan activo (límites 0). Idempotente.
+const migrateLegacyPlans = async () => {
+  try {
+    const legacyFilter = {
+      plan: { $exists: true, $nin: [...PLAN_KEYS, null] },
+    };
+
+    const adminMigration = await User.updateMany(
+      { role: 'admin', ...legacyFilter },
+      { $set: { plan: 'business', planLimits: limitsForPlan('business') } }
+    );
+    const userMigration = await User.updateMany(
+      { role: { $ne: 'admin' }, ...legacyFilter },
+      { $set: { plan: null, planLimits: limitsForPlan(null) } }
+    );
+
+    const adminIds = await User.distinct('_id', { role: 'admin' });
+    const adminCompanies = await Company.updateMany(
+      { owner: { $in: adminIds }, ...legacyFilter },
+      { $set: { plan: 'business', planLimits: limitsForPlan('business') } }
+    );
+    const companyMigration = await Company.updateMany(
+      { ...legacyFilter },
+      { $set: { plan: null, planLimits: limitsForPlan(null) } }
+    );
+
+    const total = (adminMigration.modifiedCount || 0) + (userMigration.modifiedCount || 0)
+      + (adminCompanies.modifiedCount || 0) + (companyMigration.modifiedCount || 0);
+    if (total > 0) {
+      log(
+        'info',
+        `Planes legados migrados · admins→Business: ${adminMigration.modifiedCount || 0}, `
+        + `cuentas pendientes: ${userMigration.modifiedCount || 0}, `
+        + `empresas sin plan: ${companyMigration.modifiedCount || 0}`
+      );
+    }
+  } catch (error) {
+    log('warn', `No se pudieron migrar planes legados: ${error.message}`);
+  }
+};
+
+// ═══════════════════════════════════════════════════
 // Arranque
 // ═══════════════════════════════════════════════════
 const PORT = parseInt(process.env.PORT || '5000', 10);
@@ -566,6 +617,7 @@ let server = null;
 
 connectDB()
   .then(async () => {
+    await migrateLegacyPlans();
     await seedInitialAdmin();
 
     try {

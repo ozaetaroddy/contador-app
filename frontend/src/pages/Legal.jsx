@@ -10,7 +10,7 @@ const LEGAL_DOCS = {
     active: 'terms',
     icon: FileText,
     title: 'Términos y condiciones de uso',
-    updated: 'Diciembre de 2026',
+    updated: 'Enero de 2027',
     intro:
       'Estos términos regulan el acceso y uso de ContadorApp, una aplicación de contabilidad y facturación electrónica para Ecuador operada por Roddy Ismael Ozaeta Cedeño (RUC 1314899178001) bajo la marca Ozaeta\'s Electronics. Al crear una cuenta o utilizar el servicio aceptas estas condiciones.',
     sections: [
@@ -31,8 +31,8 @@ const LEGAL_DOCS = {
       {
         heading: '3. Planes y activación',
         paragraphs: [
-          'ContadorApp ofrece un plan gratuito con límites de uso y planes de pago (Pro y Business) que amplían los límites de empresas, usuarios, productos y facturas de venta mensuales.',
-          'La activación de los planes de pago es manual: el usuario envía una solicitud desde la aplicación y un administrador activa el plan y coordina el pago. No se realizan cobros automáticos ni débitos con tarjeta desde la aplicación. Los precios publicados están expresados en dólares de los Estados Unidos de América y no incluyen IVA.',
+          'ContadorApp no ofrece una versión gratuita. El servicio se presta únicamente mediante planes de pago (Pro y Business), con límites de empresas, usuarios, productos y facturas de venta mensuales.',
+          'La activación de los planes es manual: al crear la cuenta el usuario solicita un plan y este queda pendiente hasta que un administrador lo active y coordine el pago. Una cuenta sin plan activo no puede crear empresas ni registrar productos o facturas de venta. No se realizan cobros automáticos ni débitos con tarjeta desde la aplicación. Los precios publicados están expresados en dólares de los Estados Unidos de América y no incluyen IVA.',
           'El uso del servicio está sujeto a los límites del plan activo. Si se supera un límite, las funciones afectadas pueden quedar bloqueadas hasta que se amplíe el plan.',
         ],
       },
@@ -102,7 +102,7 @@ const LEGAL_DOCS = {
       {
         heading: '3. Finalidades',
         paragraphs: [
-          'Prestar el servicio de contabilidad y facturación electrónica; autenticar y autorizar el acceso; aplicar los límites de los planes; enviar correos transaccionales (bienvenida, recuperación de contraseña, comprobantes y avisos solicitados); atender solicitudes de soporte y mejora de plan; y mantener la seguridad e integridad del sistema.',
+          'Prestar el servicio de contabilidad y facturación electrónica; autenticar y autorizar el acceso; aplicar los límites de los planes; enviar correos transaccionales (bienvenida, recuperación de contraseña, comprobantes y avisos solicitados); atender solicitudes de soporte y activación de plan; y mantener la seguridad e integridad del sistema.',
         ],
       },
       {

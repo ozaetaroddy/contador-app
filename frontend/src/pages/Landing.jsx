@@ -56,13 +56,13 @@ const FEATURES = [
 const STEPS = [
   {
     icon: UserPlus,
-    title: 'Crea tu cuenta gratis',
-    text: 'Regístrate como contador en menos de un minuto. Sin tarjeta de crédito ni cobros automáticos.',
+    title: 'Elige tu plan y crea tu cuenta',
+    text: 'Regístrate como contador y solicita el plan Pro o Business. Un administrador coordina el pago y activa tu cuenta.',
   },
   {
     icon: Building2,
     title: 'Registra tu empresa',
-    text: 'Ingresa el RUC y los datos fiscales. Cada empresa tiene su propia información aislada.',
+    text: 'Con el plan activo, ingresa el RUC y los datos fiscales. Cada empresa tiene su propia información aislada.',
   },
   {
     icon: Rocket,
@@ -97,7 +97,7 @@ const SECURITY = [
 const FAQ = [
   {
     q: '¿Cómo se activan los planes Pro y Business?',
-    a: 'Creas tu cuenta gratuita y solicitas el cambio de plan desde Configuración → Plan. Un administrador revisa la solicitud, activa el plan y coordina el pago contigo. No hay cobros automáticos.',
+    a: 'No hay versión gratuita: todos los planes son de pago. Al crear tu cuenta eliges el plan que deseas y tu solicitud queda pendiente; un administrador revisa la solicitud, coordina el pago contigo y activa el plan. No hay cobros automáticos.',
   },
   {
     q: '¿Puedo emitir comprobantes electrónicos al SRI?',
@@ -131,20 +131,23 @@ export default function Landing() {
     return () => clearTimeout(timer);
   }, [location.hash, location.key]);
 
-  const currentPlan = user?.plan || 'free';
+  const currentPlan = user?.plan || null;
 
   const ctaFor = (plan) => {
     if (!user) {
-      return {
-        to: plan.id === 'free' ? '/registro' : `/registro?plan=${plan.id}`,
-        label: plan.cta,
-      };
+      return { to: `/registro?plan=${plan.id}`, label: plan.cta };
     }
-    if (currentPlan === plan.id || plan.id === 'free') {
+    if (currentPlan === plan.id) {
       return { to: '/', label: 'Ir al panel' };
     }
     if (currentPlan === 'business') {
       return { to: '/', label: 'Ya tienes el plan superior' };
+    }
+    if (!currentPlan) {
+      return {
+        to: '/empresas',
+        label: plan.id === 'pro' ? 'Solicitar plan Pro' : 'Solicitar plan Business',
+      };
     }
     return {
       to: '/configuracion?tab=plan',
@@ -164,17 +167,17 @@ export default function Landing() {
             un solo lugar. Diseñado para contadores que quieren trabajar rápido y sin fricción.
           </p>
           <div className="lp-hero-cta">
-            <AppLink to="/registro" className="btn btn-primary btn-lg">
-              {user ? 'Ir al panel' : 'Empieza gratis'} <ArrowRight size={16} />
+            <AppLink to={user ? '/' : '/registro'} className="btn btn-primary btn-lg">
+              {user ? 'Ir al panel' : 'Elegir mi plan'} <ArrowRight size={16} />
             </AppLink>
             <a href="#planes" className="btn btn-secondary btn-lg lp-ghost-light">
               Ver planes y precios
             </a>
           </div>
           <div className="lp-hero-points">
-            <span><CheckCircle2 size={14} /> Sin tarjeta para empezar</span>
+            <span><CheckCircle2 size={14} /> Planes de pago con activación manual</span>
             <span><Building2 size={14} /> Multiempresa aislada</span>
-            <span><Sparkles size={14} /> Plan gratuito permanente</span>
+            <span><Sparkles size={14} /> Desde {formatPrice(PLAN_PRICES.pro)} USD / mes</span>
           </div>
         </div>
 
@@ -297,7 +300,7 @@ export default function Landing() {
 
                 <div className="lp-price">
                   <strong>{formatPrice(plan.price)}</strong>
-                  <span>{PLAN_PRICES[plan.id] === 0 ? 'para siempre' : 'USD / mes'}</span>
+                  <span>USD / mes</span>
                 </div>
 
                 <ul className="lp-plan-list">
@@ -322,9 +325,7 @@ export default function Landing() {
         <div className="lp-limits-table">
           <div className="lp-limits-head">
             <span>Comparativa de límites</span>
-            <span>Gratis</span>
-            <span>Pro</span>
-            <span>Business</span>
+            {PLAN_CATALOG.map((plan) => <span key={plan.id}>{plan.name}</span>)}
           </div>
           {[
             ['Empresas administradas', 'companies'],
@@ -334,9 +335,9 @@ export default function Landing() {
           ].map(([label, key]) => (
             <div className="lp-limits-row" key={key}>
               <span>{label}</span>
-              <span>{formatLimit(PLAN_CATALOG[0].limits[key])}</span>
-              <span>{formatLimit(PLAN_CATALOG[1].limits[key])}</span>
-              <span>{formatLimit(PLAN_CATALOG[2].limits[key])}</span>
+              {PLAN_CATALOG.map((plan) => (
+                <span key={plan.id}>{formatLimit(plan.limits[key])}</span>
+              ))}
             </div>
           ))}
         </div>
@@ -385,13 +386,13 @@ export default function Landing() {
           <span className="auth-eyebrow">Empieza hoy</span>
           <h2>Ordena la contabilidad de tus empresas desde el primer día</h2>
           <p>
-            Crea tu cuenta gratuita, registra tu primera empresa y emite tu primer
-            comprobante hoy mismo.
+            Elige tu plan, crea tu cuenta y, una vez activado, registra tu primera empresa
+            y emite tu primer comprobante.
           </p>
         </div>
         <div className="lp-cta-actions">
           <AppLink to={user ? '/' : '/registro'} className="btn btn-primary btn-lg">
-            {user ? 'Ir al panel' : 'Crear cuenta gratis'} <ArrowRight size={16} />
+            {user ? 'Ir al panel' : 'Elegir mi plan'} <ArrowRight size={16} />
           </AppLink>
           <AppLink to={user ? '/configuracion?tab=plan' : '/login'} className="btn btn-secondary btn-lg lp-ghost-light">
             {user ? 'Ver mi plan' : 'Ya tengo cuenta'}
